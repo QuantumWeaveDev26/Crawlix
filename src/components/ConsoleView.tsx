@@ -607,6 +607,24 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                     <button className="btn btn-outline btn-sm" disabled={!filteredDataset?.items.length} onClick={() => filteredDataset && downloadDataset(filteredDataset, 'json')}><Download size={14} /> Export JSON</button>
                   </div>
                 </div>
+                {activeDataset && activeDataset.items.length > 0 && (() => {
+                  const rows = activeDataset.items;
+                  const keys = Array.from(new Set(rows.flatMap((r) => Object.keys(r))));
+                  const totalCells = rows.length * Math.max(1, keys.length);
+                  const filledCells = rows.reduce((sum, r) => sum + keys.filter((k) => r[k] !== null && r[k] !== undefined && String(r[k]).trim() !== '').length, 0);
+                  const completeness = Math.round((filledCells / totalCells) * 100);
+                  const uniqueCount = new Set(rows.map((r) => JSON.stringify(r))).size;
+                  const dupes = rows.length - uniqueCount;
+                  const badgeClass = completeness >= 85 && dupes === 0 ? 'badge-green' : completeness >= 60 ? 'badge-yellow' : 'badge-red';
+                  return (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12, padding: '10px 12px', borderRadius: 10, background: '#07070b', border: '1px solid var(--border)' }}>
+                      <span className={`badge ${badgeClass}`}>Data Quality: {completeness}%</span>
+                      <span className="badge badge-neutral tabular">{rows.length} rows</span>
+                      <span className="badge badge-neutral tabular">{keys.length} fields</span>
+                      <span className={`badge ${dupes > 0 ? 'badge-yellow' : 'badge-green'} tabular`}>{dupes} duplicates</span>
+                    </div>
+                  );
+                })()}
                 {activeDataset && !activeDataset.provider && !activeDataset.provenance && !activeDataset.items.some((row) => row.source) && <p style={{ fontSize: 12, marginBottom: 10 }}>Legacy dataset: source provenance is unavailable. Existing data is retained; run the source again to verify current results.</p>}
                 {activeDataset?.deduplication && <p style={{ fontSize: 12, marginBottom: 10 }}>Deduplication: {activeDataset.deduplication.rawCount ?? activeDataset.items.length + activeDataset.deduplication.removedCount} input records; {activeDataset.deduplication.removedCount} duplicates removed; {activeDataset.items.length} saved.</p>}
                 {activeDataset?.monitoring && <p style={{ fontSize: 12, marginBottom: 10 }}>Monitoring: {activeDataset.monitoring.state}.</p>}
