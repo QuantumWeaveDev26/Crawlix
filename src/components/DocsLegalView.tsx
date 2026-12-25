@@ -47,7 +47,7 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
             <div className="card" style={{ padding: 24 }}>
               <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>Privacy Policy</h2>
               <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-                Account credentials are stored using salted cryptographic hashing. Workspace runs, datasets, and tokens remain isolated inside your deployment storage and are never sold to third parties.
+                Passwords use salted hashing. This local build uses shared workspace storage; account sign-in does not create separate workspaces. Public-source requests are sent to their providers, and TikTok may use the disclosed free relay.
               </p>
             </div>
             <div className="card" style={{ padding: 24 }}>
@@ -72,7 +72,7 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
             ['changelog', 'Changelog'],
             ['status', 'System Status']
           ] as const).map(([key, label]) => (
-            <button key={key} className={`btn btn-sm ${hubTab === key ? 'btn-white' : 'btn-outline'}`} onClick={() => setHubTab(key)}>
+            <button key={key} className={`btn btn-sm ${hubTab === key ? 'btn-white' : 'btn-outline'}`} onClick={() => onNavigate('docs', key)}>
               {label}
             </button>
           ))}

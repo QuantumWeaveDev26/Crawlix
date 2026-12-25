@@ -291,9 +291,9 @@ export const HomeView: React.FC<HomeViewProps> = ({ onSelectActor, onNavigate, o
             <div className="grid-2" style={{ gap: 28, alignItems: 'center' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {[
-                  [1, 'Add Crawlix', 'Register the remote MCP URL in your AI client'],
-                  [2, 'Connect', 'Authorize once via OAuth 2.1 or API token'],
-                  [3, 'Turn it on', 'Call any of 159,810+ Actors directly in chat']
+                  [1, 'Add Crawlix', 'Use the local HTTP MCP endpoint in a compatible client'],
+                  [2, 'Connect', 'Keep the local server running; remote OAuth is unavailable'],
+                  [3, 'Turn it on', 'Discover public providers and run supported tools']
                 ].map(([num, title, desc]) => (
                   <button
                     key={title}
@@ -535,7 +535,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onSelectActor, onNavigate, o
       <section className="section" style={{ overflow: 'hidden' }}>
         <div className="container" style={{ textAlign: 'center', marginBottom: 24 }}>
           <h2 className="section-title" style={{ marginBottom: 8 }}>Integrate your stack with Actors</h2>
-          <p className="section-subtitle" style={{ margin: '0 auto' }}>Native connectors, webhooks, and SDKs for modern automation and AI frameworks.</p>
+          <p className="section-subtitle" style={{ margin: '0 auto' }}>Connect through the HTTP API, outbound webhooks and local MCP tools. Third-party services require their own setup; native connectors are not installed.</p>
         </div>
         <div className="marquee-track">
           {[...INTEGRATIONS, ...INTEGRATIONS].map((item, i) => (

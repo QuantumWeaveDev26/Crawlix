@@ -427,81 +427,49 @@ export interface McpClientConfig {
 
 export const MCP_CLIENTS: McpClientConfig[] = [
   {
-    id: 'claude',
-    label: 'Claude',
-    cta: 'Add to Claude.ai',
-    secondaryCta: 'Add to Claude Desktop',
-    configTitle: 'Remote MCP Server (OAuth)',
+    id: 'claude', label: 'Claude', cta: 'Open local MCP setup',
+    configTitle: 'Local HTTP MCP endpoint',
     snippet: `Name: Crawlix
 URL: https://mcp.crawlix.dev
-Auth: OAuth 2.1 (Auto-configured)`,
-    note: 'Add as a custom connector in Claude Settings -> Connectors.'
+Transport: HTTP JSON-RPC 2.0
+Authentication: No remote OAuth in this local build`,
+    note: 'Use a client that can reach this computer. Cloud-hosted clients cannot access your localhost directly.'
   },
   {
-    id: 'claude-code',
-    label: 'Claude Code CLI',
-    cta: 'Copy CLI command',
-    configTitle: 'Terminal Command',
-    snippet: `claude mcp add Crawlix --transport http https://mcp.crawlix.dev \\
-  --header "Authorization: Bearer <Crawlix_TOKEN>"`,
-    note: 'Gives Claude Code live web search, scraping, and Actor deployment.'
+    id: 'claude-code', label: 'Claude Code CLI', cta: 'Copy CLI example',
+    configTitle: 'Local CLI connection example',
+    snippet: 'claude mcp add Crawlix --transport http https://mcp.crawlix.dev',
+    note: 'Run on this computer while the API is running. Client installation and connection are not automatically performed.'
   },
   {
-    id: 'codex',
-    label: 'Codex',
-    cta: 'Copy config.toml',
-    configTitle: '~/.codex/config.toml',
+    id: 'codex', label: 'Codex', cta: 'Copy config example', configTitle: '~/.codex/config.toml example',
     snippet: `[mcp_servers.Crawlix]
-url = "https://mcp.crawlix.dev"
-bearer_token_env_var = "Crawlix_TOKEN"`,
-    note: 'Connect Codex to 159,804 Actors with zero local Docker setup.'
+url = "https://mcp.crawlix.dev"`,
+    note: 'Example for a local HTTP-compatible client. Tools: list-public-providers, run-public-actor, website-content-crawler and list-datasets.'
   },
   {
-    id: 'grok',
-    label: 'Grok',
-    cta: 'Open Connector',
-    configTitle: 'xAI Remote MCP Tool',
-    snippet: `{
-  "type": "mcp",
-  "server_label": "Crawlix",
-  "server_url": "https://mcp.crawlix.dev"
-}`,
-    note: 'Stream fresh social and web data straight into Grok tool calls.'
+    id: 'grok', label: 'Grok', cta: 'View local setup', configTitle: 'Endpoint and available tools',
+    snippet: `Endpoint: https://mcp.crawlix.dev
+Transport: HTTP JSON-RPC 2.0
+Tools: list-public-providers, run-public-actor, website-content-crawler, list-datasets`,
+    note: 'No native Grok integration is installed. Remote clients require a reachable deployment; localhost is not publicly accessible.'
   },
   {
-    id: 'cursor',
-    label: 'Build (Cursor)',
-    cta: 'Add to Cursor',
-    configTitle: '.cursor/mcp.json',
-    snippet: `{
-  "mcpServers": {
-    "Crawlix": {
-      "url": "https://mcp.crawlix.dev"
-    }
-  }
-}`,
-    note: 'One-click install inside Cursor Settings -> MCP Servers.'
+    id: 'cursor', label: 'Build (Cursor)', cta: 'Copy config example', configTitle: '.cursor/mcp.json example',
+    snippet: `{ "mcpServers": { "Crawlix": { "url": "https://mcp.crawlix.dev" } } }`,
+    note: 'Configure a local HTTP-compatible client manually. This button does not install or authorize Cursor.'
   },
   {
-    id: 'chatgpt',
-    label: 'ChatGPT',
-    cta: 'Add to ChatGPT',
-    configTitle: 'ChatGPT Developer Mode Connector',
-    snippet: `Server URL: https://mcp.crawlix.dev
-Authentication: OAuth
-Selected tools: search-actors, call-actor`,
-    note: 'Turn on Crawlix inside any ChatGPT conversation to fetch live data.'
+    id: 'chatgpt', label: 'ChatGPT', cta: 'View local setup', configTitle: 'Remote connection requirements',
+    snippet: `Local endpoint: https://mcp.crawlix.dev
+Tools: list-public-providers, run-public-actor, website-content-crawler, list-datasets
+Remote OAuth: Not implemented`,
+    note: 'No ChatGPT connector is installed. Cloud connectors cannot reach localhost; a reachable deployment and appropriate access controls are required.'
   },
   {
-    id: 'other',
-    label: 'Other',
-    cta: 'Browse MCP Docs',
-    configTitle: 'Universal Streamable HTTP',
-    snippet: `curl -X POST https://mcp.crawlix.dev \\
-  -H "Authorization: Bearer $Crawlix_TOKEN" \\
-  -H "Content-Type: application/json" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
-    note: 'Works with LangGraph, CrewAI, OpenAI Agents SDK, and Mastra.'
+    id: 'other', label: 'Other', cta: 'View local MCP docs', configTitle: 'JSON-RPC discovery request',
+    snippet: `curl -X POST https://mcp.crawlix.dev -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
+    note: 'The local JSON-RPC endpoint is tested. Individual third-party client connections are not verified.'
   }
 ];
 

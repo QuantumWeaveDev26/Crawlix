@@ -115,6 +115,17 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
       })
       .catch(() => {});
   }, []);
+  useEffect(() => {
+    if (tab !== 'schedules') return;
+    let active = true;
+    const refresh = () => fetch('/api/webhooks').then((response) => {
+      if (!response.ok) throw new Error('Webhook status unavailable');
+      return response.json();
+    }).then((hooks) => { if (active && Array.isArray(hooks)) setWebhooks(hooks); }).catch(() => {});
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [tab]);
   const [selectedDsId, setSelectedDsId] = useState(datasets[0]?.id || '');
   const [newKvKey, setNewKvKey] = useState('');
   const [newKvVal, setNewKvVal] = useState('');
@@ -873,7 +884,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       {w.lastStatus !== null && (
                         <span className={`badge ${w.lastStatus >= 200 && w.lastStatus < 300 ? 'badge-green' : 'badge-red'}`}>
-                          HTTP {w.lastStatus}
+                          {w.lastStatus === 0 ? 'Delivery failed' : `HTTP ${w.lastStatus}`}
                         </span>
                       )}
                       <button

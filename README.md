@@ -72,10 +72,11 @@ The explicit `useLiveCrawl:false` API path remains only for backward compatibili
 - `npm run build`: TypeScript and production Vite build.
 - `npm run test:unit`: 23 scheduler/adapter tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
 - `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
+- `npm run test:integrations`: 17 checks for production pages/bundles, error routes, nested database creation, MCP provider discovery, webhook payload/status/failure handling through a controlled local HTTP receiver, and explicit unsupported-integration errors. No third-party notification is sent.
 - `npm run test:smoke`: 56 isolated API regression checks on port 5185.
 - `npm run test:live`: actual automatic BrandMint run, restart/pause persistence, and live public-provider requests on port 5187. Writes `outputs/live-public-verification.json`, including failures. These tests use temporary databases retained in the OS temporary directory for inspection.
 
-Node 24+ is required. Set AUDIT_PORT or LIVE_TEST_PORT to change test ports. Do not run two Node processes against the same database; the scheduler is a single-process local worker.
+Node 22.14+ is supported; Node 24 is recommended and used by the Docker image. Set AUDIT_PORT or LIVE_TEST_PORT to change test ports. Do not run two Node processes against the same database; the scheduler is a single-process local worker.
 
 Live payments, remote OAuth, private social data, proxy routing and browser/container execution remain outside this free-public-source release. Plan buttons remain a local preview, not a real billing transaction.
 
@@ -88,3 +89,11 @@ Current verification: Instagram public metadata, TikTok official oEmbed through 
 ## Scheduled social workflow verification
 
 TikTok, Instagram and YouTube channel schedules were created in the UI and completed automatically with real public metadata. Open in Storage selected each correct dataset; all six downloaded CSV/JSON files matched the stored records, including nested fields and Unicode. Verification schedules are paused. See `outputs/social-scheduled-verification.json` for IDs, occurrence timestamps and download paths.
+
+## Integration boundaries and latest audit
+
+The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. Remote OAuth and native Slack, Zapier, Google or GitHub connectors are not installed; those services require their own integrations. Generated tokens do not provide multi-user workspace isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
+
+The latest local audit passed the build, 23 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; third-party client sessions were not verified. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
+
+The published [verification report](VERIFICATION.md) records the completed audit, fixes, reproduction commands and integration limits.

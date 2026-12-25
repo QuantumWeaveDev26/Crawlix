@@ -150,6 +150,14 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
     URL.revokeObjectURL(url);
   };
 
+  let apiInput: Record<string, unknown> | null = formValues;
+  if (inputMode === 'json') {
+    try {
+      const parsed = JSON.parse(inputJson);
+      apiInput = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch { apiInput = null; }
+  }
+  const apiBody = apiInput ? JSON.stringify({ actorId: actor.id, actorSlug: actor.slug, input: apiInput, useLiveCrawl: true }).replace(/'/g, "'\"'\"'") : null;
   const columns = outputRows.length > 0 ? Object.keys(outputRows[0]) : [];
   const mcpSnippet = `{
   "mcpServers": {
@@ -511,9 +519,9 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
               <div>
                 <span style={{ display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 8 }}>REST API Trigger</span>
                 <pre className="card mono" style={{ padding: 16, fontSize: 12, lineHeight: 1.55, overflowX: 'auto', background: '#050508', color: '#d4d4d8' }}>
-{`curl -X POST "${window.location.origin}/api/runs" \\
+{apiBody ? `curl -X POST "${window.location.origin}/api/runs" \\
   -H "Content-Type: application/json" \\
-  -d '${JSON.stringify({ actorSlug: actor.slug, input: formValues })}'`}
+  -d '${apiBody}'` : 'Enter a valid JSON object in Configure & Run to generate the API request.'}
                 </pre>
               </div>
             </>

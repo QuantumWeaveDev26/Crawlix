@@ -12,7 +12,8 @@
     "test:smoke": "node tests/local-smoke.mjs",
     "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs",
     "test:live": "node tests/live-public.mjs",
-    "test:social:live": "node tests/social-public-live.mjs"
+    "test:social:live": "node tests/social-public-live.mjs",
+    "test:integrations": "node tests/integration-audit.mjs"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
@@ -28,5 +29,8 @@
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   }
 }

@@ -24,6 +24,7 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DIST_DIR = path.join(__dirname, 'dist');
 const DB_PATH = process.env.CRAWLIX_DB_PATH || path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT || process.env.API_PORT || 5174);
+const HOST = process.env.HOST || '127.0.0.1';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -61,6 +62,7 @@ const DEFAULT_DB = {
 function loadDb() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(DB_PATH)) {
+    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     fs.writeFileSync(DB_PATH, JSON.stringify(DEFAULT_DB, null, 2));
     return structuredClone(DEFAULT_DB);
   }
@@ -538,8 +540,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/billing/stripe-webhook' && method === 'POST') {
-      const event = await readBody(req);
-      return sendJson(res, 200, { received: true, type: event?.type || 'unknown' });
+      return sendJson(res, 501, { error: 'Stripe event processing is not implemented. No payment or subscription state was changed.' });
     }
 
     if (pathname === '/api/bootstrap' && method === 'GET') {
@@ -671,6 +672,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const targetUrl = String(body.targetUrl || '').trim();
       if (!isAllowedPublicUrl(targetUrl)) return sendJson(res, 400, { error: 'Valid public https:// webhook URL required' });
+      if (body.eventType && body.eventType !== 'RUN_SUCCEEDED') return sendJson(res, 400, { error: 'Only RUN_SUCCEEDED webhook events are supported.' });
       const hook = {
         id: `wh_${crypto.randomBytes(3).toString('hex')}`,
         eventType: body.eventType || 'RUN_SUCCEEDED',
@@ -806,6 +808,7 @@ const server = http.createServer(async (req, res) => {
       const safeRel = path.normalize(pathname).replace(/^(\.\.(\/|\\|$))+/, '');
       let filePath = path.join(DIST_DIR, safeRel === '/' ? 'index.html' : safeRel);
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        if (path.extname(pathname)) return sendJson(res, 404, { error: 'Asset not found' });
         filePath = path.join(DIST_DIR, 'index.html');
       }
       if (fs.existsSync(filePath)) {
@@ -821,9 +824,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, HOST, () => {
   if (process.env.SCHEDULER_ENABLED !== '0') scheduler.start();
-  console.log(`[Crawlix API] Listening on http://127.0.0.1:${PORT}`);
+  console.log(`[Crawlix API] Listening on http://${HOST}:${PORT}`);
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { scheduler.stop(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });
