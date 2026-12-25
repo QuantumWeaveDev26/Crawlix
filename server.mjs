@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createFreeIntegrations, FREE_INTEGRATIONS } from './free-integrations.mjs';
 import { htmlMetadata } from './public-metadata.mjs';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -363,6 +364,23 @@ async function searchWebLive(query, maxResults = 8) {
 
 const db = loadDb();
 const pendingSpend = new Map();
+const freeIntegrations = createFreeIntegrations();
+async function importPublicData(provider, input) {
+  const started = Date.now();
+  const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId: `integration-${provider}`, actorName: `${provider} public import`, actorSlug: `integrations/${provider}`, status: 'RUNNING', mode: 'live-public', trigger: 'integration', startedAt: new Date().toISOString(), createdAt: new Date().toISOString(), items: 0, cost: '$0.00', duration: '0s', logs: [`[INFO] Reading ${provider} public data`] };
+  db.runs.unshift(run); db.runs = db.runs.slice(0, 50); saveDb(db);
+  try {
+    const result = await freeIntegrations.execute(provider, input);
+    const dataset = { id: `ds_${crypto.randomBytes(4).toString('hex')}`, name: result.name, actorSlug: run.actorSlug, provider, updatedAt: new Date().toISOString(), items: result.items, provenance: result.provenance, ...(result.columns ? { columns: result.columns, truncated: result.truncated } : {}) };
+    Object.assign(run, { status: 'SUCCEEDED', datasetId: dataset.id, provider: result.provenance.source, items: result.items.length, completedAt: dataset.updatedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
+    run.logs.push(`[SUCCESS] Saved ${run.items} public records from ${result.provenance.sourceUrl}`);
+    db.datasets[dataset.id] = dataset; saveDb(db); await dispatchWebhooks(run, dataset.id);
+    return { run, dataset };
+  } catch (error) {
+    Object.assign(run, { status: 'FAILED', completedAt: new Date().toISOString(), error: error.message, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
+    run.logs.push(`[ERROR] ${error.message}`); saveDb(db); error.run = run; throw error;
+  }
+}
 const publicProviders = createPublicProviders({ crawlPage: extractLiveUrl, loadHtml: loadPublicHtml, allowedUrl: isAllowedPublicUrl, searchPlaces: searchPlacesLive, legacySearch: searchWebLive });
 
 async function dispatchWebhooks(run, datasetId) {
@@ -692,6 +710,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Automatic local scheduling (server must remain running).
+    if (pathname === '/api/integrations' && method === 'GET') return sendJson(res, 200, { integrations: FREE_INTEGRATIONS });
+    if (pathname === '/api/integrations/import' && method === 'POST') { const body = await readBody(req); return sendJson(res, 201, await importPublicData(body.provider, body.input)); }
+
     if (pathname === '/api/providers' && method === 'GET') return sendJson(res, 200, { mode: 'free-public-sources', providers: PUBLIC_PROVIDERS });
     if (pathname === '/api/scheduler/status' && method === 'GET') return sendJson(res, 200, scheduler.status());
     if (pathname === '/api/schedules' && method === 'GET') return sendJson(res, 200, db.schedules);
@@ -729,6 +750,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { deleted: pathname.split('/').pop() });
     }
 
+    if (pathname === '/api/mcp' && ['GET', 'DELETE'].includes(method)) { res.writeHead(405, { Allow: 'POST, OPTIONS' }); return res.end(); }
     // Real MCP JSON-RPC 2.0 endpoint
     if (pathname === '/api/mcp' && method === 'POST') {
       const body = await readBody(req);
@@ -760,6 +782,7 @@ const server = http.createServer(async (req, res) => {
                 description: 'List free live sources and the actual capability of each Actor.',
                 inputSchema: { type: 'object', properties: {} }
               },
+              { name: 'import-public-data', description: 'Import real public GitHub repository data or an already-public Google Sheet into a saved dataset.', inputSchema: { type: 'object', properties: { provider: { type: 'string', enum: ['github', 'google-sheets'] }, input: { type: 'object' } }, required: ['provider', 'input'] } },
               {
                 name: 'list-datasets',
                 description: 'List all saved Datasets in Crawlix local storage.',
@@ -771,6 +794,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (body.method === 'tools/call') {
         const toolName = body.params?.name;
+        if (toolName === 'import-public-data') {
+          try { const args = body.params?.arguments || {}; const result = await importPublicData(args.provider, args.input); return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }); }
+          catch (error) { return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
+        }
         if (toolName === 'list-public-providers') return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: JSON.stringify(PUBLIC_PROVIDERS) }] } });
         if (toolName === 'run-public-actor') {
           try {

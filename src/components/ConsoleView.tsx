@@ -4,6 +4,7 @@ import {
   Copy, Check, ArrowRight, CheckCircle2, Coins, RefreshCw, Plus, Trash2
 } from 'lucide-react';
 import { SchedulesView } from './SchedulesView';
+import { IntegrationsView } from './IntegrationsView';
 import { ProvidersView } from './ProvidersView';
 import { ACTORS } from '../data/mockData';
 import type { ConsoleRun, Actor } from '../data/mockData';
@@ -52,7 +53,7 @@ interface ConsoleViewProps {
   onRunLogged?: (run: ConsoleRun, dataset?: DatasetRecord) => void;
 }
 
-type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers';
+type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations';
 
 function formatDatasetValue(value: unknown): string {
   if (value == null) return '';
@@ -78,7 +79,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   };
   const readTab = (): ConsoleTab => {
     const value = new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') as ConsoleTab;
-    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers'].includes(value) ? value : 'runs';
+    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations'].includes(value) ? value : 'runs';
   };
   const [tab, setTabState] = useState<ConsoleTab>(readTab);
   const setTab = (value: ConsoleTab) => {
@@ -289,6 +290,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     { key: 'pipeline', label: 'Pipeline Builder', icon: <GitBranch size={16} />, badge: '2.0' },
     { key: 'storage', label: 'Storage Explorer', icon: <Database size={16} /> },
     { key: 'mcp', label: 'AI & MCP Hub', icon: <Zap size={16} />, badge: 'x402' },
+    { key: 'integrations', label: 'Free Integrations', icon: <GitBranch size={16} /> },
     { key: 'providers', label: 'Live Public Sources', icon: <Zap size={16} /> },
     { key: 'proxies', label: 'Proxy & Unblocker', icon: <Shield size={16} /> },
     { key: 'schedules', label: 'Schedules & Hooks', icon: <Clock size={16} /> }
@@ -829,6 +831,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           </div>
         )}
 
+        {tab === 'integrations' && <IntegrationsView onRunLogged={onRunLogged} onOpenDataset={(id) => { setSelectedDsId(id); setStorageSub('datasets'); setTab('storage'); }} />}
         {tab === 'providers' && <ProvidersView onRun={onRunActor} />}
         {tab === 'schedules' && (
           <div>

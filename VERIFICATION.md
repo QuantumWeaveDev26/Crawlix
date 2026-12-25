@@ -7,7 +7,7 @@ Verified on December 25, 2026. Scope: the local application and production build
 | Check | Result |
 | --- | --- |
 | TypeScript and production build | Passed |
-| Scheduler/provider unit tests | 23 passed |
+| Scheduler/provider/integration unit tests | 29 passed |
 | Isolated API regression checks | 56 passed |
 | Production pages, bundles and integration checks | 17 passed |
 | Real public-provider cases with persisted dataset equality | 13 passed |
@@ -17,7 +17,7 @@ The build, unit, API and integration checks were rerun after the final fixes. Li
 
 ## Browser coverage
 
-- Home, Store, Pricing, Documentation and Legal pages; all seven console sections.
+- Home, Store, Pricing, Documentation and Legal pages; all eight console sections.
 - Blog, Changelog and System Status retain the selected tab on reload.
 - Eight store categories, five filter selectors, empty search and reset.
 - All 12 actor drawers generate live REST requests with the correct actor ID. Advanced JSON edits are reflected in the request; invalid JSON displays a correction message.
@@ -45,7 +45,7 @@ Public HTTP crawling, OpenStreetMap places, source-labeled web search, RAG retri
 
 Webhook success, HTTP failure and connection failure were checked through actual HTTP POSTs to a controlled local receiver using test-only transport redirection. Payloads matched the completed run and saved dataset. No Slack, Zapier or other third-party notification was sent.
 
-Remote OAuth, native cloud-service connectors, paid checkout/settlement, proxy routing and container actor execution remain unavailable or unverified. The local workspace is shared; sign-in does not provide production multi-user isolation. Docker image execution and remote deployment were not tested.
+Public GitHub and Google Sheets integrations are now implemented and verified as described below. Remote OAuth, account-based destinations/private data, paid checkout/settlement, proxy routing and container actor execution remain unavailable or unverified. The local workspace is shared; sign-in does not provide production multi-user isolation. Docker image execution and remote deployment were not tested.
 
 ## Reproduce
 
@@ -59,6 +59,19 @@ npm run test:smoke
 npm run test:integrations
 npm run test:live
 npm run test:social:live
+npm run test:free:live
 ```
 
 Live checks need internet access and depend on public source availability. API tests use isolated temporary databases. Local detailed reports are written under outputs/ and intentionally excluded from Git, along with credentials, databases and logs.
+
+## Free integration follow-up
+
+- GitHub public repository metadata, commits, issues and releases: real API requests passed; API responses matched persisted datasets. Commits were confirmed attributed to pavana-bn24. Empty issues/releases remained empty.
+- Public Google Sheets CSV: imported 30 actual rows from the publicly accessible Google sample spreadsheet. No account credentials, paid API or sharing changes were used.
+- Actual MCP SDK client: connection, tool discovery, real GitHub import, saved-dataset lookup and invalid-input response passed over Streamable HTTP. The endpoint now correctly returns 405 for unsupported GET/DELETE requests.
+- Browser: GitHub commit import returned 2 records; Sheets import returned 30. Open in Storage selected each correct dataset. All four downloaded CSV/JSON files matched every persisted field. No browser console errors observed during the completed imports.
+- Six new unit tests cover sheet URL/gid handling, quoted CSV and Unicode, malformed/duplicate columns, private/redirect rejection, public repository identity, PR filtering and invalid integration inputs. Total: 29 passing unit tests.
+- Production build, 56 API checks and 17 controlled integration checks pass. The previous smoke-test expectation was updated from four to five MCP tools after adding import-public-data.
+- Detailed evidence: ignored local outputs/free-integrations-verification.json. Provider references and usage examples are in README.md.
+
+This follow-up verifies free public reads and a real SDK client. It does not claim account-based writes, remote OAuth, installed Slack/Zapier/n8n connections, private Drive access, payments or container execution.

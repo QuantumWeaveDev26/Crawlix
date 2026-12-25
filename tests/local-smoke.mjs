@@ -40,7 +40,7 @@ try {
  r=await rpc('initialize',{});check('MCP initialize handshake',()=>assert.equal(r.data.result.serverInfo.name,'crawlix-local'));
  r=await req('/api/mcp','POST',{jsonrpc:'2.0',method:'notifications/initialized'});check('MCP initialized notification',()=>assert.equal(r.status,202));
  r=await rpc('ping');check('MCP ping',()=>assert.deepEqual(r.data.result,{}));
- r=await rpc('tools/list');check('MCP tools list',()=>assert.equal(r.data.result.tools.length,4));
+ r=await rpc('tools/list');check('MCP tools list',()=>assert.equal(r.data.result.tools.length,5));
  r=await rpc('tools/call',{name:'list-datasets',arguments:{}});check('MCP dataset tool',()=>assert.ok(Array.isArray(JSON.parse(r.data.result.content[0].text))));
  r=await rpc('tools/call',{name:'website-content-crawler',arguments:{url:'brandmintai.io'}});check('MCP live crawl',()=>assert.match(JSON.parse(r.data.result.content[0].text).title,/BrandMint/i));
  r=await rpc('tools/call',{name:'website-content-crawler',arguments:{url:'https://nonexistent-crawlix-audit.invalid'}});check('MCP tool failure uses isError',()=>assert.equal(r.data.result.isError,true));

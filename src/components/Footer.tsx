@@ -40,7 +40,7 @@ export const Footer: React.FC<{ onNavigate: (r: RouteKey, section?: string) => v
                     <li key={label}>
                       <button
                         onClick={() => {
-                          onNavigate(target as RouteKey, ({ Blog: 'blog', MCP: 'mcp', Proxy: 'proxies', Integrations: 'schedules', 'Agent interface': 'mcp', 'Onboard your AI agent': 'mcp', APIs: 'mcp' } as Record<string, string>)[label]);
+                          onNavigate(target as RouteKey, ({ Blog: 'blog', MCP: 'mcp', Proxy: 'proxies', Integrations: 'integrations', 'Agent interface': 'mcp', 'Onboard your AI agent': 'mcp', APIs: 'mcp' } as Record<string, string>)[label]);
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         style={{

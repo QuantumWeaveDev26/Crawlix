@@ -445,13 +445,13 @@ Authentication: No remote OAuth in this local build`,
     id: 'codex', label: 'Codex', cta: 'Copy config example', configTitle: '~/.codex/config.toml example',
     snippet: `[mcp_servers.Crawlix]
 url = "https://mcp.crawlix.dev"`,
-    note: 'Example for a local HTTP-compatible client. Tools: list-public-providers, run-public-actor, website-content-crawler and list-datasets.'
+    note: 'Example for a local HTTP-compatible client. Tools: list-public-providers, run-public-actor, website-content-crawler, import-public-data and list-datasets.'
   },
   {
     id: 'grok', label: 'Grok', cta: 'View local setup', configTitle: 'Endpoint and available tools',
     snippet: `Endpoint: https://mcp.crawlix.dev
 Transport: HTTP JSON-RPC 2.0
-Tools: list-public-providers, run-public-actor, website-content-crawler, list-datasets`,
+Tools: list-public-providers, run-public-actor, website-content-crawler, import-public-data, list-datasets`,
     note: 'No native Grok integration is installed. Remote clients require a reachable deployment; localhost is not publicly accessible.'
   },
   {
@@ -462,7 +462,7 @@ Tools: list-public-providers, run-public-actor, website-content-crawler, list-da
   {
     id: 'chatgpt', label: 'ChatGPT', cta: 'View local setup', configTitle: 'Remote connection requirements',
     snippet: `Local endpoint: https://mcp.crawlix.dev
-Tools: list-public-providers, run-public-actor, website-content-crawler, list-datasets
+Tools: list-public-providers, run-public-actor, website-content-crawler, import-public-data, list-datasets
 Remote OAuth: Not implemented`,
     note: 'No ChatGPT connector is installed. Cloud connectors cannot reach localhost; a reachable deployment and appropriate access controls are required.'
   },

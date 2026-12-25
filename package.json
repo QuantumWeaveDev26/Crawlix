@@ -10,12 +10,14 @@
     "start": "node server.mjs",
     "preview": "vite preview",
     "test:smoke": "node tests/local-smoke.mjs",
-    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs",
+    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs tests/free-integrations.test.mjs",
     "test:live": "node tests/live-public.mjs",
     "test:social:live": "node tests/social-public-live.mjs",
-    "test:integrations": "node tests/integration-audit.mjs"
+    "test:integrations": "node tests/integration-audit.mjs",
+    "test:free:live": "node tests/free-integrations-live.mjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
@@ -24,6 +26,7 @@
   },
   "dependencies": {
     "cron-parser": "^5.11.0",
+    "csv-parse": "^7.0.3",
     "entities": "^6.0.1",
     "fast-xml-parser": "^5.12.2",
     "lucide-react": "^1.96.0",

@@ -63,14 +63,14 @@ Provider references: [SEC APIs](https://www.sec.gov/search-filings/edgar-applica
 - `PATCH /api/schedules/:id`: save input, cron/timezone or enabled state.
 - `POST /api/schedules/:id/run`: shared live executor, persisted result and schedule history.
 - `POST /api/runs`: `{ actorId, input, useLiveCrawl: true }`.
-- MCP exposes `run-public-actor`, `list-public-providers`, `website-content-crawler`, and `list-datasets`.
+- MCP exposes `run-public-actor`, `list-public-providers`, `website-content-crawler`, `import-public-data`, and `list-datasets`.
 
 The explicit `useLiveCrawl:false` API path remains only for backward compatibility/tests; neither the scheduler nor the live UI uses it.
 
 ## Tests and verification
 
 - `npm run build`: TypeScript and production Vite build.
-- `npm run test:unit`: 23 scheduler/adapter tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
+- `npm run test:unit`: 29 scheduler/adapter tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
 - `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
 - `npm run test:integrations`: 17 checks for production pages/bundles, error routes, nested database creation, MCP provider discovery, webhook payload/status/failure handling through a controlled local HTTP receiver, and explicit unsupported-integration errors. No third-party notification is sent.
 - `npm run test:smoke`: 56 isolated API regression checks on port 5185.
@@ -92,8 +92,30 @@ TikTok, Instagram and YouTube channel schedules were created in the UI and compl
 
 ## Integration boundaries and latest audit
 
-The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. Remote OAuth and native Slack, Zapier, Google or GitHub connectors are not installed; those services require their own integrations. Generated tokens do not provide multi-user workspace isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
+The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. GitHub public data and public Google Sheets imports are available in Free Integrations. Remote OAuth, account-based Slack/Zapier/n8n destinations, private Google data and GitHub writes still require account setup. Generated tokens do not provide multi-user workspace isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
 
-The latest local audit passed the build, 23 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; third-party client sessions were not verified. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
+The latest local audit passed the build, 29 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; an actual MCP SDK client now also passes discovery, import and saved-dataset lookup. Branded third-party client apps were not tested. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
 
 The published [verification report](VERIFICATION.md) records the completed audit, fixes, reproduction commands and integration limits.
+
+## Free public integrations
+
+Open `#/console?tab=integrations` or use `POST /api/integrations/import`:
+
+```json
+{"provider":"github","input":{"repository":"QuantumWeaveDev26/Crawlix","resource":"commits","maxItems":20}}
+```
+
+GitHub supports public repository metadata, commits, issues (excluding pull requests) and releases. Reads are limited to the first API page, at most 100 records, with no token or write access. Public API rate limits apply; an empty list remains empty.
+
+```json
+{"provider":"google-sheets","input":{"url":"https://docs.google.com/spreadsheets/d/YOUR_PUBLIC_SHEET_ID/edit#gid=0","maxRows":1000}}
+```
+
+Google Sheets supports already-public sheets and published CSV links, including gid selection. This action never changes sharing settings or publishes documents. Imports preserve cell strings, use unique first-row headers and stop at 1,000 rows/2 MB. Private sheets and login pages fail explicitly. Source provenance is stored on the dataset; Open in Storage provides CSV/JSON downloads. No imported values are invented.
+
+MCP clients can call `import-public-data` with the same provider/input object. An actual `@modelcontextprotocol/sdk` Streamable HTTP client was tested end to end against the app: connection, discovery, GitHub import, persisted dataset lookup and invalid-input reporting all passed. The SDK is a test dependency, not a credential or paid service.
+
+Run `npm run test:free:live` for five real-network import cases and the MCP client test. Detailed local evidence is written to `outputs/free-integrations-verification.json`. Browser verification also passed both imports, Open in Storage and four CSV/JSON downloads with field-for-field comparisons.
+
+References: [GitHub public repository API](https://docs.github.com/en/rest/repos/repos), [Google public spreadsheet documentation](https://support.google.com/docs/answer/183965), [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk).
