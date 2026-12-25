@@ -10,6 +10,11 @@ interface Props {
   onOpenDataset: (datasetId: string) => void;
   onRunLogged?: (run: ConsoleRun, dataset?: DatasetRecord) => void;
 }
+const SCHEDULE_TARGETS = [
+  ...ACTORS,
+  { id: 'integration-github', name: 'GitHub public import', slug: 'integrations/github', sampleInput: { repository: 'QuantumWeaveDev26/Crawlix', resource: 'commits', maxItems: 20 } },
+  { id: 'integration-google-sheets', name: 'Google Sheets public import', slug: 'integrations/google-sheets', sampleInput: { url: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0', maxRows: 1000 } }
+];
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString() : '—';
 
 export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset }: Props) {
@@ -42,13 +47,14 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
   }
   return <section>
     <h1 style={{ fontSize: 24 }}>Automatic schedules</h1>
-    <p style={{ color: 'var(--text-secondary)', margin: '8px 0 20px', fontSize: 13 }}>Runs automatically while this local server is running. Missed occurrences are combined into one catch-up run after restart. Each schedule runs once at a time; pausing lets an in-flight run finish.</p>
+    <p style={{ color: 'var(--text-secondary)', margin: '8px 0 20px', fontSize: 13 }}>Runs automatically while this local server is running. Missed occurrences are combined into one catch-up run after restart. Choose an Actor, GitHub public import or Google Sheets public import. Each schedule runs once at a time; pausing lets an in-flight run finish.</p>
     {message && <div role="status" className="card" style={{ padding: 14, marginBottom: 16 }}>{message}</div>}
     <form className="card" style={{ padding: 20, display: 'grid', gap: 12, marginBottom: 24 }} onSubmit={(event) => {
       event.preventDefault(); void action('save', async () => {
         let parsed; try { parsed = JSON.parse(input); } catch { throw new Error('Input must be valid JSON.'); }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Input must be a JSON object.');
-        const actor = ACTORS.find((row) => row.id === actorId)!;
+        const actor = SCHEDULE_TARGETS.find((row) => row.id === actorId);
+        if (!actor) throw new Error('Choose a supported Actor or public import.');
         await request(editId ? `/api/schedules/${editId}` : '/api/schedules', editId ? 'PATCH' : 'POST', { name, actorId, actor: actor.slug, cron, timezone, input: parsed, enabled });
         setEditId(null); await refresh(); setMessage('Schedule saved. Check its next run time below.');
       });
@@ -56,8 +62,8 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
       <h2 style={{ fontSize: 17 }}>{editId ? 'Edit schedule' : 'Create schedule'}</h2>
       <label>Name<input className="input" style={{ width: '100%', marginTop: 4 }} value={name} onChange={(event) => setName(event.target.value)} required /></label>
       <label>Actor<select className="input" style={{ width: '100%', marginTop: 4 }} value={actorId} onChange={(event) => {
-        setActorId(event.target.value); const actor = ACTORS.find((row) => row.id === event.target.value); if (actor) setInput(JSON.stringify(actor.sampleInput, null, 2));
-      }}>{ACTORS.map((actor) => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select></label>
+        setActorId(event.target.value); const actor = SCHEDULE_TARGETS.find((row) => row.id === event.target.value); if (actor) setInput(JSON.stringify(actor.sampleInput, null, 2));
+      }}>{SCHEDULE_TARGETS.map((actor) => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select></label>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <label style={{ flex: '1 1 220px' }}>Cron expression<input aria-label="Cron expression" className="input mono" style={{ width: '100%', marginTop: 4 }} value={cron} onChange={(event) => setCron(event.target.value)} required /></label>
         <label style={{ flex: '1 1 220px' }}>Timezone<input aria-label="Timezone" className="input" style={{ width: '100%', marginTop: 4 }} value={timezone} onChange={(event) => setTimezone(event.target.value)} required /></label>

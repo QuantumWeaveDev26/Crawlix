@@ -14,7 +14,8 @@
     "test:live": "node tests/live-public.mjs",
     "test:social:live": "node tests/social-public-live.mjs",
     "test:integrations": "node tests/integration-audit.mjs",
-    "test:free:live": "node tests/free-integrations-live.mjs"
+    "test:free:live": "node tests/free-integrations-live.mjs",
+    "test:scheduled:imports": "node tests/scheduled-imports-live.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

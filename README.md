@@ -119,3 +119,21 @@ MCP clients can call `import-public-data` with the same provider/input object. A
 Run `npm run test:free:live` for five real-network import cases and the MCP client test. Detailed local evidence is written to `outputs/free-integrations-verification.json`. Browser verification also passed both imports, Open in Storage and four CSV/JSON downloads with field-for-field comparisons.
 
 References: [GitHub public repository API](https://docs.github.com/en/rest/repos/repos), [Google public spreadsheet documentation](https://support.google.com/docs/answer/183965), [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk).
+
+## Schedule GitHub and Google Sheets imports
+
+In Schedules & Hooks choose **GitHub public import** or **Google Sheets public import** in the Actor selector, set the cron expression/timezone and saved input, then enable execution. Inputs are the same as manual imports. The server must remain running. Scheduled imports use the same overlap protection, restart catch-up, persisted history, failure reporting and Open in Storage actions as other jobs.
+
+API examples (choose a suitable cron for your public-source rate limits):
+
+```json
+{"name":"Repository monitor","actorId":"integration-github","cron":"0 * * * *","timezone":"UTC","input":{"repository":"QuantumWeaveDev26/Crawlix","resource":"commits","maxItems":20},"enabled":true}
+```
+
+```json
+{"name":"Public sheet refresh","actorId":"integration-google-sheets","cron":"0 * * * *","timezone":"UTC","input":{"url":"https://docs.google.com/spreadsheets/d/YOUR_PUBLIC_SHEET_ID/edit#gid=0","maxRows":1000},"enabled":true}
+```
+
+Send either payload to `POST /api/schedules`. Completed runs record `trigger: schedule` and their schedule ID; datasets retain source provenance. Successful cards open the exact dataset in Storage for CSV/JSON downloads. Failed runs do not point to the previous successful dataset. The verification schedules are paused.
+
+`npm run test:scheduled:imports` creates isolated schedules for both real public sources, waits for automatic execution, checks failure/recovery and restart persistence, and writes `outputs/scheduled-imports-verification.json`. Browser verification separately confirmed both automatic runs, Open in Storage and four downloaded files matching the saved data.

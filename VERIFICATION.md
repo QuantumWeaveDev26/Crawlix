@@ -75,3 +75,13 @@ Live checks need internet access and depend on public source availability. API t
 - Detailed evidence: ignored local outputs/free-integrations-verification.json. Provider references and usage examples are in README.md.
 
 This follow-up verifies free public reads and a real SDK client. It does not claim account-based writes, remote OAuth, installed Slack/Zapier/n8n connections, private Drive access, payments or container execution.
+
+## Scheduled public imports follow-up
+
+- Added GitHub public import and Google Sheets public import to Schedules & Hooks and schedule API validation/routing. Existing Actor schedules remain supported.
+- Scheduled imports use the real integration executor, with `trigger: schedule`, schedule ID, saved input/timezone, source provenance and persisted dataset IDs. They share the existing overlap protection and restart/catch-up engine.
+- Live automated checks: both imports ran automatically; invalid inputs failed without stale dataset links; corrected inputs recovered automatically. Paused states and saved datasets survived a real server-process restart. Unknown import targets were rejected.
+- Browser checks: created two enabled schedules with 30-second cron expressions and waited for automatic execution; Run now was not used for the browser success checks. GitHub returned 3 real commits and Google Sheets returned 30 public rows. Both test schedules were paused after their first successful run.
+- Open in Storage selected each exact scheduled dataset. All four downloaded CSV/JSON files matched every persisted field, including multiline commit messages. No browser console errors observed on the completed storage/export check.
+- Production build, 29 unit tests, 56 API checks, 17 controlled integration checks and the new scheduled-import live test passed.
+- Reproduce with `npm run test:scheduled:imports`. Detailed local evidence: outputs/scheduled-imports-verification.json. Public sources remain subject to availability and rate limits; no credentials, paid API or sample fallback were used.

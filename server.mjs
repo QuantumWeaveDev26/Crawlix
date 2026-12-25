@@ -365,9 +365,9 @@ async function searchWebLive(query, maxResults = 8) {
 const db = loadDb();
 const pendingSpend = new Map();
 const freeIntegrations = createFreeIntegrations();
-async function importPublicData(provider, input) {
+async function importPublicData(provider, input, context = {}) {
   const started = Date.now();
-  const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId: `integration-${provider}`, actorName: `${provider} public import`, actorSlug: `integrations/${provider}`, status: 'RUNNING', mode: 'live-public', trigger: 'integration', startedAt: new Date().toISOString(), createdAt: new Date().toISOString(), items: 0, cost: '$0.00', duration: '0s', logs: [`[INFO] Reading ${provider} public data`] };
+  const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId: `integration-${provider}`, actorName: context.name || `${provider} public import`, actorSlug: `integrations/${provider}`, status: 'RUNNING', mode: 'live-public', trigger: context.scheduleId ? 'schedule' : 'integration', scheduleId: context.scheduleId || null, startedAt: new Date().toISOString(), createdAt: new Date().toISOString(), items: 0, cost: '$0.00', duration: '0s', logs: [`[INFO] Reading ${provider} public data`] };
   db.runs.unshift(run); db.runs = db.runs.slice(0, 50); saveDb(db);
   try {
     const result = await freeIntegrations.execute(provider, input);
@@ -453,9 +453,15 @@ for (const schedule of db.schedules) {
 }
 for (const run of db.runs) if (run.status === 'RUNNING') { run.status = 'FAILED'; run.error = 'Server restarted before completion'; run.logs.push('[ERROR] Server restarted before completion'); }
 saveDb(db);
+const integrationProviderForActor = (actorId) => FREE_INTEGRATIONS.find((row) => `integration-${row.id}` === actorId)?.id;
+const isScheduleTarget = (actorId) => PUBLIC_PROVIDERS.some((row) => row.id === actorId) || Boolean(integrationProviderForActor(actorId));
 const scheduler = createScheduler({ getSchedules: () => db.schedules,
   persist: () => saveDb(db),
-  execute: (schedule) => executeRun({ actorId: schedule.actorId, actorName: schedule.name, actorSlug: schedule.actor, input: schedule.input, useLiveCrawl: true, estCost: 0 }, { scheduleId: schedule.id }) });
+  execute: (schedule) => {
+    const provider = integrationProviderForActor(schedule.actorId);
+    return provider ? importPublicData(provider, schedule.input, { scheduleId: schedule.id, name: schedule.name })
+      : executeRun({ actorId: schedule.actorId, actorName: schedule.name, actorSlug: schedule.actor, input: schedule.input, useLiveCrawl: true, estCost: 0 }, { scheduleId: schedule.id });
+  } });
 
 const server = http.createServer(async (req, res) => {
   const method = req.method || 'GET';
@@ -721,7 +727,7 @@ const server = http.createServer(async (req, res) => {
       const schedule = validateSchedule({ id: `sch_${crypto.randomBytes(4).toString('hex')}`, name: String(body.name || 'Website monitor').slice(0, 120),
         cron: body.cron || '0 9 * * *', timezone: body.timezone || 'UTC', actorId: body.actorId || 'website-content-crawler',
         actor: body.actor || 'crawlix/website-content-crawler', input: body.input ?? { url: 'https://example.com' }, enabled: body.enabled === true, lastRun: null, running: false });
-      if (!PUBLIC_PROVIDERS.some((row) => row.id === schedule.actorId)) throw providerError('Unknown schedule Actor.', 400);
+      if (!isScheduleTarget(schedule.actorId)) throw providerError('Unknown schedule Actor or import.', 400);
       db.schedules.unshift(schedule); saveDb(db);
       return sendJson(res, 201, schedule);
     }
@@ -738,7 +744,7 @@ const server = http.createServer(async (req, res) => {
       const fields = Object.fromEntries(['name', 'cron', 'timezone', 'actorId', 'actor', 'input', 'enabled'].filter((key) => Object.hasOwn(body, key)).map((key) => [key, body[key]]));
       if (fields.enabled !== undefined && typeof fields.enabled !== 'boolean') throw providerError('enabled must be true or false', 400);
       const next = validateSchedule({ ...schedule, ...fields });
-      if (!PUBLIC_PROVIDERS.some((row) => row.id === next.actorId)) throw providerError('Unknown schedule Actor.', 400);
+      if (!isScheduleTarget(next.actorId)) throw providerError('Unknown schedule Actor or import.', 400);
       if (!schedule.running) next.lastError = null;
       Object.assign(schedule, next); saveDb(db);
       return sendJson(res, 200, schedule);
