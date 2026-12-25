@@ -39,3 +39,16 @@ test('invalid integration inputs fail before making network requests', async () 
   await assert.rejects(adapter.execute('unknown', {}));
   assert.equal(calls, 0);
 });
+
+test('GitHub quota exhaustion reports reset time and optional credentials stay provider-scoped', async () => {
+  const adapter = createFreeIntegrations({ githubToken: 'test-only-fixture', fetchImpl: async (_url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer test-only-fixture');
+    return new Response('', { status: 403, headers: { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(Math.ceil(Date.now() / 1000) + 60) } });
+  } });
+  await assert.rejects(adapter.execute('github', { repository: 'a/b' }), (error) => error.status === 429 && error.retryAfterSeconds > 0 && Boolean(error.resetAt));
+  const sheets = createFreeIntegrations({ githubToken: 'test-only-fixture', fetchImpl: async (_url, options) => {
+    assert.equal(options.headers.Authorization, undefined);
+    return new Response('name\nactual');
+  } });
+  assert.equal((await sheets.execute('google-sheets', { url: 'https://docs.google.com/spreadsheets/d/public/edit' })).items.length, 1);
+});

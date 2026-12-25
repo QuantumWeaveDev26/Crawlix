@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { cleanWorkspaceSeeds } from './workspace-cleanup.mjs';
 import { deduplicateRows, compareRows, validateTask } from './monitoring.mjs';
 import { createFreeIntegrations, FREE_INTEGRATIONS } from './free-integrations.mjs';
 import { htmlMetadata } from './public-metadata.mjs';
@@ -14,8 +15,6 @@ import {
   hashPassword,
   verifyPassword,
   createSessionToken,
-  PLAN_CATALOG,
-  validateX402Header,
   getRunnerCapabilities,
   resolveProxyConfig
 } from './auth-billing-runner.mjs';
@@ -41,24 +40,8 @@ const MIME_TYPES = {
 };
 
 const DEFAULT_DB = {
-  settings: {
-    dailyCapUsd: 25,
-    user: { name: 'Workspace Admin', email: 'founder@Crawlix2.local', plan: 'Scale', creditsUsd: 184.2 }
-  },
-  tokens: [
-    { id: 'tok_default', label: 'Default MCP & CLI Token', value: 'Crawlix_api_2x9KpLm4QvR8nT_live', createdAt: new Date().toISOString() }
-  ],
-  runs: [],
-  datasets: {},
-  kvStore: {
-    INPUT_DEFAULT: JSON.stringify({ maxCrawlPages: 10, outputFormats: ['markdown'] }, null, 2),
-    WEBHOOK_TARGET: 'https://hooks.slack.com/services/T000/B000/DEMO'
-  },
-  schedules: [
-    { id: 'sch_1', name: 'Austin Coffee Leads (Weekly)', cron: '0 8 * * 1', actorId: 'google-maps-scraper', actor: 'compass/crawler-google-places', enabled: true, lastRun: null },
-    { id: 'sch_2', name: 'Example.com RAG Refresh (Daily)', cron: '0 2 * * *', actorId: 'website-content-crawler', actor: 'crawlix/website-content-crawler', enabled: true, lastRun: null },
-    { id: 'sch_3', name: 'Amazon Price Watch (Hourly)', cron: '0 * * * *', actorId: 'ecommerce-scraping-tool', actor: 'crawlix/e-commerce-scraping-tool', enabled: false, lastRun: null }
-  ]
+  settings: { dailyCapUsd: 25, user: { name: 'Local workspace', email: '', plan: 'free-local', creditsUsd: 0 } },
+  tokens: [], runs: [], datasets: {}, kvStore: {}, schedules: [], queue: []
 };
 
 function loadDb() {
@@ -363,7 +346,7 @@ async function searchWebLive(query, maxResults = 8) {
   return items;
 }
 
-const db = loadDb();
+const db = cleanWorkspaceSeeds(loadDb());
 db.tasks ||= []; db.alerts ||= []; db.comparisons ||= [];
 for (const task of db.tasks) if (task.running) { task.running = false; task.lastStatus = 'INTERRUPTED'; task.lastError = 'Server restarted during this task.'; }
 function alertTask(task, kind, message, extra = {}) {
@@ -446,6 +429,7 @@ async function dispatchWebhooks(run, datasetId) {
 }
 
 async function executeRun(body, context = {}) {
+  if (body.useLiveCrawl === false || body.fallbackOutput !== undefined) throw providerError('Sample execution is not supported. Use a live public source.', 400);
   const input = body.input ?? {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw providerError('Actor input must be a JSON object.', 400);
   const volume = Number(body.volume ?? 1);
@@ -458,11 +442,11 @@ async function executeRun(body, context = {}) {
   if (spent + (pendingSpend.get(usageDate) || 0) + estCost > db.settings.dailyCapUsd) throw providerError('Daily estimated run budget exceeded.', 429);
   const actorId = body.actorId || 'website-content-crawler';
   const definition = PUBLIC_PROVIDERS.find((row) => row.id === actorId);
-  if (!definition && body.useLiveCrawl !== false) throw providerError('Unknown Actor.', 404);
+  if (!definition) throw providerError('Unknown Actor.', 404);
   const started = Date.now();
   const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId,
     actorName: body.actorName || actorId, actorSlug: body.actorSlug || `crawlix/${actorId}`,
-    status: 'RUNNING', mode: body.useLiveCrawl === false ? 'sandbox' : 'live-public',
+    status: 'RUNNING', mode: 'live-public',
     trigger: context.scheduleId ? 'schedule' : context.taskId ? 'task' : 'manual', scheduleId: context.scheduleId || null,
     createdAt: new Date().toISOString(), startedAt: new Date().toISOString(), duration: '0s',
     items: 0, cost: `$${estCost.toFixed(2)}`, cu: 0.01, ram: 'Local', logs: [`[INFO] Starting ${actorId}`] };
@@ -471,13 +455,11 @@ async function executeRun(body, context = {}) {
   pendingSpend.set(usageDate, (pendingSpend.get(usageDate) || 0) + estCost);
   saveDb(db);
   try {
-    const result = body.useLiveCrawl === false
-      ? { items: Array.isArray(body.fallbackOutput) ? body.fallbackOutput : [], warnings: [], provider: 'Explicit sample data', mode: 'sandbox' }
-      : await publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`));
+    const result = await publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`));
     const datasetId = `ds_${crypto.randomBytes(4).toString('hex')}`;
     const completedAt = new Date().toISOString();
     Object.assign(run, { status: 'SUCCEEDED', datasetId, provider: result.provider, mode: result.mode, items: result.items.length, completedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
-    run.logs.push(...result.warnings.map((warning) => `[WARN] ${warning}`), `[SUCCESS] Saved ${result.items.length} real ${run.mode === 'sandbox' ? 'sample' : 'public-source'} records`);
+    run.logs.push(...result.warnings.map((warning) => `[WARN] ${warning}`), `[SUCCESS] Saved ${result.items.length} real public-source records`);
     const dataset = { id: datasetId, name: `${run.actorName} (${run.id})`, actorSlug: run.actorSlug, provider: result.provider, updatedAt: completedAt, items: result.items };
     monitorDataset(run, dataset, context);
     db.datasets[datasetId] = dataset;
@@ -560,7 +542,7 @@ const server = http.createServer(async (req, res) => {
       if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
       if (db.users.some((u) => u.email === email)) return sendJson(res, 409, { error: 'Account already exists for this email' });
 
-      const user = { id: `usr_${crypto.randomBytes(4).toString('hex')}`, name, email, passwordHash: hashPassword(password), plan: 'free', creditsUsd: 5 };
+      const user = { id: `usr_${crypto.randomBytes(4).toString('hex')}`, name, email, passwordHash: hashPassword(password), plan: 'free-local', creditsUsd: 0 };
       db.users.push(user);
       const token = createSessionToken();
       db.sessions[token] = user.id;
@@ -601,22 +583,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // Billing & x402 Checkout endpoints
+    // Keep the old route explicit instead of simulating a purchase or credit balance.
     if (pathname === '/api/billing/checkout' && method === 'POST') {
       const body = await readBody(req);
-      const plan = PLAN_CATALOG[String(body.planId || '').toLowerCase()];
-      if (!plan) return sendJson(res, 400, { error: 'Unknown plan' });
-      const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY);
-      if (!stripeConfigured) {
-        db.settings.user = { ...db.settings.user, plan: plan.name, creditsUsd: plan.creditsUsd };
-        saveDb(db);
-        return sendJson(res, 200, {
-          mode: 'local-plan-switch',
-          message: `Local preview switched to ${plan.name}. No payment was taken.`,
-          plan
-        });
-      }
-      return sendJson(res, 501, { error: 'Live checkout is not implemented. No payment or plan change was made.' });
+      if (!['free', 'starter', 'scale', 'business'].includes(String(body.planId || '').toLowerCase())) return sendJson(res, 400, { error: 'Unknown plan' });
+      return sendJson(res, 501, { error: 'Paid plans and checkout are unavailable. Use the free local workspace; no credit or plan change was made.' });
     }
 
     if (pathname === '/api/billing/stripe-webhook' && method === 'POST') {
@@ -710,13 +681,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Request Queue (persistent URL queue)
-    if (!Array.isArray(db.queue)) {
-      db.queue = [
-        { id: 'q_1', url: 'https://example.com', status: 'HANDLED', depth: 0 },
-        { id: 'q_2', url: 'https://crawlee.dev/docs', status: 'PENDING', depth: 1 },
-        { id: 'q_3', url: 'https://docs.crawlix.dev/platform/actors', status: 'PENDING', depth: 1 }
-      ];
-    }
+    if (!Array.isArray(db.queue)) db.queue = [];
     if (pathname === '/api/queue' && method === 'GET') return sendJson(res, 200, db.queue);
     if (pathname === '/api/queue' && method === 'POST') {
       const body = await readBody(req);
@@ -966,7 +931,8 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
-    return sendJson(res, err.status || (/Invalid JSON|Body too large/.test(err?.message) ? 400 : 500), { error: err?.message || 'Server error', ...(err.run ? { run: err.run } : {}) });
+    if (err.retryAfterSeconds) res.setHeader('Retry-After', String(err.retryAfterSeconds));
+    return sendJson(res, err.status || (/Invalid JSON|Body too large/.test(err?.message) ? 400 : 500), { error: err?.message || 'Server error', ...(err.run ? { run: err.run } : {}), ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds, resetAt: err.resetAt } : {}) });
   }
 });
 

@@ -1,5 +1,40 @@
 # Crawlix verification report
 
+Latest local verification: December 25, 2026. No remote deployment was performed.
+
+## Latest cleanup and frontend verification
+
+- Removed fabricated marketplace usage, ratings, reviews, testimonials, credits, paid-plan simulation and sample result tables. Runtime sample execution is rejected.
+- Fresh databases start empty. Only exact known untouched seed configuration is cleaned. Explicit legacy sandbox results are archived; real and unclassified history is preserved.
+- Removed visible developer snippets, JSON editors and raw response panels. Sources, saved tasks and schedules now use labeled forms; results remain tables with CSV/JSON downloads. The former placeholder blog now contains actual workflow guides.
+- Fixed homepage Open Storage selection and exact dataset persistence after reload. Fixed stale source responses appearing after switching drawers.
+- GitHub anonymous quota exhaustion now returns 429 with reset information and Retry-After. Optional credentials apply only to public GitHub requests; private repositories remain rejected.
+
+| Current check | Result |
+| --- | --- |
+| TypeScript / production build | Passed |
+| Unit tests | 38 passed |
+| API regression | 56 passed |
+| Controlled integration checks | 17 passed |
+| Live public provider cases | 13 passed |
+| Live public GitHub / Sheets imports and actual MCP SDK | Passed |
+| Live monitoring cases | 12 passed |
+| GitHub / Sheets automatic scheduling, failure recovery, restart | Passed |
+
+The latest GitHub live suites used the user's approved existing signed-in credential in temporary child-process environment variables. No token was written to project configuration or reports. Tests performed public reads only. Anonymous GitHub requests can still hit the upstream quota. No paid API was used.
+
+Browser verification on the latest independent preview at localhost:5195 checked all nine console routes, public pages, all twelve source drawers, catalog empty search, free usage, real homepage crawl, exact storage navigation and reload persistence. A public Sheets task returned four representatives from 30 rows using Class Level identity. A below-minimum quality alert preserved the baseline; acknowledgement worked and the normal threshold was restored. A Sheets schedule fired automatically without Run now, succeeded, then was paused. Eight browser-downloaded full/filtered/scheduled CSV and JSON files were compared with stored data. After the final frontend cleanup, task edit/save/run, schedule edit/save, a live source form and results, and MCP discovery were checked again; the checked screens contained no pre/code/textarea panels. MCP discovery showed five tools as readable text.
+
+Earlier browser evidence below is historical: raw API/JSON/MCP code tabs and copy-setup controls described there have since been removed at the user's request. Current forms retain the workflows and JSON remains an export format. Detailed local evidence is excluded from Git under outputs/.
+
+## Limitations
+
+This is a shared local workspace. The server must remain running for schedules. Remote OAuth, private account integrations, paid payments, proxy routing and container actor execution are not implemented. Public sources can rate-limit, restrict access or change. Third-party branded AI client apps and remote deployment were not verified. Webhook transport was verified against a controlled local receiver; no external notification was sent.
+
+## Earlier verification record
+
+### Previous audit
+
 Verified on December 25, 2026. Scope: the local application and production build. This report does not claim a remote deployment or third-party account connections were verified.
 
 ## Results
@@ -7,7 +42,7 @@ Verified on December 25, 2026. Scope: the local application and production build
 | Check | Result |
 | --- | --- |
 | TypeScript and production build | Passed |
-| Scheduler/provider/integration/monitoring unit tests | 34 passed |
+| Scheduler/provider/integration/monitoring unit tests | 38 passed |
 | Isolated API regression checks | 56 passed |
 | Production pages, bundles and integration checks | 17 passed |
 | Real public-provider cases with persisted dataset equality | 13 passed |

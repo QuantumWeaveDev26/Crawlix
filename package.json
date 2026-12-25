@@ -10,7 +10,7 @@
     "start": "node server.mjs",
     "preview": "vite preview",
     "test:smoke": "node tests/local-smoke.mjs",
-    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs tests/free-integrations.test.mjs tests/monitoring.test.mjs",
+    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs tests/free-integrations.test.mjs tests/monitoring.test.mjs tests/workspace-cleanup.test.mjs",
     "test:live": "node tests/live-public.mjs",
     "test:social:live": "node tests/social-public-live.mjs",
     "test:integrations": "node tests/integration-audit.mjs",

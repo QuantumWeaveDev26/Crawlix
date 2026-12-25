@@ -3,7 +3,7 @@ import {
   Star, Users, Zap, ShieldCheck, Video, MapPin, Camera, Globe,
   ShoppingBag, MessageSquare, Search, Briefcase, PlayCircle, TrendingUp, Code2
 } from 'lucide-react';
-import type { Actor } from '../data/mockData';
+import type { Actor } from '../data/catalog';
 
 interface ActorCardProps {
   actor: Actor;
@@ -94,7 +94,7 @@ export const ActorCard: React.FC<ActorCardProps> = ({ actor, onSelect }) => {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-          <span className={`badge ${actor.pricingModel === 'Open source' ? 'badge-green' : 'badge-orange'}`}>
+          <span className={`badge ${actor.pricingModel === 'Free public source' ? 'badge-green' : 'badge-orange'}`}>
             {actor.priceLabel}
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#4ade80' }} className="tabular">

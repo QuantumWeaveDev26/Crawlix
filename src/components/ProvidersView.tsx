@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ACTORS } from '../data/mockData';
-import type { Actor } from '../data/mockData';
+import { ACTORS } from '../data/catalog';
+import type { Actor } from '../data/catalog';
 
 export function ProvidersView({ onRun }: { onRun: (actor: Actor) => void }) {
   const [providers, setProviders] = useState<{ id: string; source: string; capability: string }[]>([]);

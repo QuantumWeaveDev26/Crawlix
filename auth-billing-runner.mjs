@@ -23,25 +23,6 @@ export function createSessionToken() {
   return `sess_${crypto.randomBytes(24).toString('hex')}`;
 }
 
-export const PLAN_CATALOG = {
-  free: { id: 'free', name: 'Free', monthlyUsd: 0, creditsUsd: 5 },
-  starter: { id: 'starter', name: 'Starter', monthlyUsd: 19, creditsUsd: 19 },
-  scale: { id: 'scale', name: 'Scale', monthlyUsd: 199, creditsUsd: 199 },
-  business: { id: 'business', name: 'Business', monthlyUsd: 999, creditsUsd: 999 }
-};
-
-export function validateX402Header(req) {
-  const header = req.headers['x-payment'] || req.headers['x-402-payment'];
-  if (!header) return { present: false, valid: false };
-  try {
-    const decoded = JSON.parse(Buffer.from(String(header), 'base64').toString('utf8'));
-    const ok = Boolean(decoded && decoded.scheme && Number(decoded.amountUsd) > 0);
-    return { present: true, valid: ok, amountUsd: Number(decoded.amountUsd || 0), scheme: decoded.scheme };
-  } catch {
-    return { present: true, valid: false };
-  }
-}
-
 export async function getRunnerCapabilities() {
   const dockerEnabled = process.env.DOCKER_ENABLED === '1';
   let dockerAvailable = false;

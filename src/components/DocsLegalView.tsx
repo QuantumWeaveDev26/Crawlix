@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BookOpen, Terminal, Zap, ShieldCheck, Copy, Check, Activity } from 'lucide-react';
-import type { RouteKey } from '../data/mockData';
+import type { RouteKey } from '../data/catalog';
 
 export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: RouteKey, section?: string) => void }> = ({ mode, onNavigate }) => {
   const [copied, setCopied] = useState(false);
@@ -16,19 +16,6 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
     fetch('/api/health').then((r) => { if (active) setHealth(r.ok); }).catch(() => { if (active) setHealth(false); });
     return () => { active = false; };
   }, [hubTab]);
-
-  const curlExample = `curl -X POST "${window.location.origin}/api/runs" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "actorId": "website-content-crawler",
-    "input": { "startUrls": [{ "url": "https://example.com" }] }
-  }'`;
-
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
-  };
 
   if (mode === 'legal') {
     return (
@@ -68,7 +55,7 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 24 }}>
           {([
             ['docs', 'Documentation'],
-            ['blog', 'Blog'],
+            ['blog', 'Guides'],
             ['changelog', 'Changelog'],
             ['status', 'System Status']
           ] as const).map(([key, label]) => (
@@ -97,21 +84,11 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
               </div>
               <div className="card" style={{ padding: 20 }}>
                 <ShieldCheck size={18} color="#22c55e" style={{ marginBottom: 10 }} />
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Postgres Ready</div>
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Production <span className="mono">schema.sql</span> included for Supabase, Neon, or RDS.</div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Storage implementation</div>
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Reference <span className="mono">schema.sql</span> is included. The running app uses local JSON storage; Postgres is not connected.</div>
               </div>
             </div>
-            <div className="card" style={{ padding: 24, background: '#050508', marginBottom: 24 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontSize: 14, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <Terminal size={15} /> Run Your First Live Crawl
-                </span>
-                <button className="btn btn-outline btn-sm" onClick={() => copy(curlExample)}>
-                  {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <pre className="mono" style={{ fontSize: 12.5, lineHeight: 1.6, color: '#a5b4fc', overflowX: 'auto' }}>{curlExample}</pre>
-            </div>
+            <div className="card" style={{ padding: 24, marginBottom: 24 }}><h2>Run your first crawl</h2><ol style={{ paddingLeft: 20, lineHeight: 2 }}><li>Open Sources and choose Website Content Crawler.</li><li>Enter a public website address and choose the page limit.</li><li>Select Run Now, then view the results in Storage.</li><li>Download a spreadsheet or save a task to monitor changes.</li></ol></div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button className="btn btn-white" onClick={() => onNavigate('console')}>Open Console 2.0</button>
               <button className="btn btn-outline" onClick={() => onNavigate('store')}>Browse Store</button>
@@ -121,11 +98,11 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
 
         {hubTab === 'blog' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <h1 style={{ fontSize: 34, fontWeight: 700, marginBottom: 8 }}>Engineering Blog</h1>
+            <h1 style={{ fontSize: 34, fontWeight: 700, marginBottom: 8 }}>Workflow guides</h1>
             {[
-              ['Introducing Crawlix 2.0: Simple Forms Meet Live AI Workflows', 'Why non-technical teams should never have to edit raw JSON to collect live web data.'],
-              ['Zero-Key Live Data: Combining OpenStreetMap, Algolia & HTTP Markdown', 'How we cut MVP scraping costs to $0 while keeping structured output clean.'],
-              ['Wiring MCP Tools into Claude, Cursor, and Autonomous Agents', 'A practical guide to JSON-RPC 2.0 tool discovery with spending guardrails.']
+              ['Collect public data', 'Choose a source, enter its URL or search settings, then run it. Open the saved results in Storage.'],
+              ['Monitor changes', 'Save a task with identity fields and a minimum record count. Its first successful run creates the baseline for later comparisons.'],
+              ['Schedule and export', 'Create a schedule, choose its frequency and enable it. Keep the local server running. Download saved or filtered records from Storage.']
             ].map(([title, body]) => (
               <div key={title} className="card" style={{ padding: 22 }}>
                 <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 6 }}>{title}</h2>
@@ -139,9 +116,9 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <h1 style={{ fontSize: 34, fontWeight: 700, marginBottom: 8 }}>Changelog</h1>
             {[
-              ['v2.1 · Dec 2026', 'Added schema.sql for Postgres, /api/webhooks endpoint, Docs/Blog/Changelog/Status hub.'],
-              ['v2.0 · Dec 2026', 'Launched Crawlix rebrand, Simple Form Actor drawer, End-to-End Live Workflow, live Maps & Search engines.'],
-              ['v1.0 · Dec 2026', 'Initial API, persistent Datasets / KV Store / Request Queue, Auth, Billing hooks, and Dockerfile.']
+              ['Monitoring release', 'Saved tasks, deduplication, comparisons and persistent in-app change, quality and failure alerts.'],
+              ['Public integrations', 'Public GitHub and Google Sheets imports, automatic scheduling, real SDK verification and filtered CSV/JSON downloads.'],
+              ['Local foundation', 'HTTP API, persistent datasets, key-value store, request queue and local account sessions.']
             ].map(([ver, notes]) => (
               <div key={ver} className="card" style={{ padding: 20 }}>
                 <span className="badge badge-blue" style={{ marginBottom: 8 }}>{ver}</span>
@@ -165,7 +142,7 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 500 }}>
                   <Activity size={15} color="#22c55e" /> {name}
                 </span>
-                <span className="badge badge-green">{state}</span>
+                <span className={`badge ${state === 'API reachable' ? 'badge-green' : 'badge-neutral'}`}>{state}</span>
               </div>
             ))}
           </div>

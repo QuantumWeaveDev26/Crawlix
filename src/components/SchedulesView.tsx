@@ -1,6 +1,7 @@
+import { SourceFields, readableValue } from './SourceFields';
 import { useState, useEffect } from 'react';
-import { ACTORS } from '../data/mockData';
-import type { ConsoleRun } from '../data/mockData';
+import { ACTORS } from '../data/catalog';
+import type { ConsoleRun } from '../data/catalog';
 import type { DatasetRecord } from './ActorDrawer';
 import type { ScheduleRecord } from './ConsoleView';
 
@@ -12,15 +13,15 @@ interface Props {
 }
 const SCHEDULE_TARGETS = [
   ...ACTORS,
-  { id: 'integration-github', name: 'GitHub public import', slug: 'integrations/github', sampleInput: { repository: 'QuantumWeaveDev26/Crawlix', resource: 'commits', maxItems: 20 } },
-  { id: 'integration-google-sheets', name: 'Google Sheets public import', slug: 'integrations/google-sheets', sampleInput: { url: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0', maxRows: 1000 } }
+  { id: 'integration-github', name: 'GitHub public import', slug: 'integrations/github', defaultInput: { repository: 'QuantumWeaveDev26/Crawlix', resource: 'commits', maxItems: 20 } },
+  { id: 'integration-google-sheets', name: 'Google Sheets public import', slug: 'integrations/google-sheets', defaultInput: { url: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0', maxRows: 1000 } }
 ];
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString() : '—';
 
 export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset }: Props) {
   const [savedTasks, setSavedTasks] = useState<{ id: string; name: string; input: Record<string, unknown> }[]>([]);
   useEffect(() => { let active = true; fetch('/api/tasks').then((r) => r.json()).then((tasks) => { if (active && Array.isArray(tasks)) setSavedTasks(tasks); }).catch(() => {}); return () => { active = false; }; }, []);
-  const targets = [...SCHEDULE_TARGETS, ...savedTasks.map((task) => ({ id: `task:${task.id}`, name: `Saved task: ${task.name}`, slug: `tasks/${task.id}`, sampleInput: task.input }))];
+  const targets = [...SCHEDULE_TARGETS, ...savedTasks.map((task) => ({ id: `task:${task.id}`, name: `Saved task: ${task.name}`, slug: `tasks/${task.id}`, defaultInput: task.input }))];
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('Website monitor');
   const [actorId, setActorId] = useState('website-content-crawler');
@@ -65,14 +66,14 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
       <h2 style={{ fontSize: 17 }}>{editId ? 'Edit schedule' : 'Create schedule'}</h2>
       <label>Name<input className="input" style={{ width: '100%', marginTop: 4 }} value={name} onChange={(event) => setName(event.target.value)} required /></label>
       <label>Actor<select className="input" style={{ width: '100%', marginTop: 4 }} value={actorId} onChange={(event) => {
-        setActorId(event.target.value); const actor = targets.find((row) => row.id === event.target.value); if (actor) setInput(JSON.stringify(actor.sampleInput, null, 2));
+        setActorId(event.target.value); const actor = targets.find((row) => row.id === event.target.value); if (actor) setInput(JSON.stringify(actor.defaultInput, null, 2));
       }}>{targets.map((actor) => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select></label>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <label style={{ flex: '1 1 220px' }}>Cron expression<input aria-label="Cron expression" className="input mono" style={{ width: '100%', marginTop: 4 }} value={cron} onChange={(event) => setCron(event.target.value)} required /></label>
         <label style={{ flex: '1 1 220px' }}>Timezone<input aria-label="Timezone" className="input" style={{ width: '100%', marginTop: 4 }} value={timezone} onChange={(event) => setTimezone(event.target.value)} required /></label>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{[['Every 15 minutes', '*/15 * * * *'], ['Hourly', '0 * * * *'], ['Daily at 9', '0 9 * * *']].map(([label, value]) => <button key={value} type="button" className="btn btn-outline btn-sm" onClick={() => setCron(value)}>{label}</button>)}</div>
-      <label>Saved live input<textarea aria-label="Saved live input" className="input mono" style={{ width: '100%', minHeight: 150, marginTop: 4 }} value={input} onChange={(event) => setInput(event.target.value)} spellCheck={false} required /></label>
+      <SourceFields value={JSON.parse(input)} onChange={(value) => setInput(JSON.stringify(value))} />
       <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />Enable automatic execution</label>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn btn-white" disabled={busy !== null} type="submit">{busy === 'save' ? 'Saving…' : 'Save schedule'}</button>{editId && <button className="btn btn-outline" type="button" onClick={() => { setEditId(null); setMessage('Edit cancelled.'); }}>Cancel edit</button>}<button className="btn btn-outline" type="button" disabled={busy !== null} onClick={() => void action('refresh', refresh)}>Refresh schedules</button></div>
     </form>
@@ -84,7 +85,7 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
       <div style={{ fontSize: 13, margin: '12px 0', color: 'var(--text-secondary)' }}>Next: {formatDate(schedule.nextRunAt)}<br />Last: {formatDate(schedule.lastRun)} · {schedule.lastStatus || 'Not run yet'}</div>
       {schedule.lastError && <p style={{ fontSize: 12, color: '#f87171', overflowWrap: 'anywhere' }}>{schedule.lastError}</p>}
       {schedule.lastRunId && <p className="mono" style={{ fontSize: 12, margin: '8px 0' }}>Run: {schedule.lastRunId}</p>}
-      <details style={{ margin: '12px 0', fontSize: 12 }}><summary>Saved input</summary><pre className="mono" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 8 }}>{JSON.stringify(schedule.input || {}, null, 2)}</pre></details>
+      <details style={{ margin: '12px 0', fontSize: 12 }}><summary>Saved input</summary><p style={{ lineHeight: 1.8, overflowWrap: 'anywhere' }}>{readableValue(schedule.input || {})}</p></details>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {schedule.lastStatus === 'SUCCEEDED' && schedule.lastDatasetId && <button className="btn btn-outline btn-sm" onClick={() => onOpenDataset(schedule.lastDatasetId!)}>Open in Storage</button>}
         <button className="btn btn-white btn-sm" disabled={busy !== null || schedule.running} onClick={() => void action(schedule.id, async () => { const result = await request(`/api/schedules/${schedule.id}/run`, 'POST', {}); onRunLogged?.(result.run, result.dataset); await refresh(); setMessage(`Saved ${result.dataset.items.length} live records from ${result.run.provider}.`); })}>Run now</button>

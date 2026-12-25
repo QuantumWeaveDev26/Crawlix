@@ -7,7 +7,7 @@ import path from 'node:path';
 const port = process.env.SCHEDULED_IMPORTS_PORT || '5191';
 const directory = mkdtempSync(path.join(tmpdir(), 'crawlix-scheduled-imports-'));
 const dbPath = path.join(directory, 'db.json');
-const report = { at: new Date().toISOString(), paidApis: false, credentialsUsed: false, sampleFallback: false, cases: [] };
+const report = { at: new Date().toISOString(), paidApis: false, credentialsUsed: Boolean(process.env.CRAWLIX_GITHUB_TOKEN), sampleFallback: false, cases: [] };
 let child;
 async function start() {
   child = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: port, CRAWLIX_DB_PATH: dbPath, SCHEDULER_ENABLED: '1' }, windowsHide: true, stdio: 'pipe' });

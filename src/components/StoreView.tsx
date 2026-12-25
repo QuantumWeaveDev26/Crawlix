@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
-import { ACTORS, STORE_CATEGORIES } from '../data/mockData';
-import type { Actor } from '../data/mockData';
+import { ACTORS, STORE_CATEGORIES } from '../data/catalog';
+import type { Actor } from '../data/catalog';
 import { ActorCard } from './ActorCard';
 
 interface StoreViewProps {
@@ -22,7 +22,7 @@ export const StoreView: React.FC<StoreViewProps> = ({ initialQuery, onSelectActo
   const industries = ['All', ...Array.from(new Set(ACTORS.map((a) => a.industry)))];
   const outputs = ['All', ...Array.from(new Set(ACTORS.map((a) => a.output)))];
   const developers = ['All', ...Array.from(new Set(ACTORS.map((a) => a.developer)))];
-  const types = ['All', 'AI tools', 'MCP server', 'Automation', 'Agent', 'Open source'];
+  const types = ['All', ...Array.from(new Set(ACTORS.flatMap((a) => a.actorType)))];
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,7 +69,7 @@ export const StoreView: React.FC<StoreViewProps> = ({ initialQuery, onSelectActo
               Crawlix Store
             </h1>
             <p style={{ fontSize: 15.5, color: 'var(--text-secondary)', maxWidth: 620 }}>
-              {ACTORS.length} local catalog Actors with sample schemas. Results use free public endpoints with explicit source and capability limits.
+              {ACTORS.length} public sources with editable input settings. Results use free public endpoints with explicit source and capability limits.
             </p>
           </div>
         </div>
@@ -113,10 +113,7 @@ export const StoreView: React.FC<StoreViewProps> = ({ initialQuery, onSelectActo
           </span>
           <select value={pricingFilter} onChange={(e) => setPricingFilter(e.target.value)} className="input" style={{ padding: '6px 10px', fontSize: 13 }}>
             <option value="All">All pricing</option>
-            <option value="Pay per event">Pay per event</option>
-            <option value="Pay per usage">Pay per usage</option>
-            <option value="Event + usage">Event + usage</option>
-            <option value="Open source">Open source</option>
+            <option value="Free public source">Free public source</option>
           </select>
           <select value={industryFilter} onChange={(e) => setIndustryFilter(e.target.value)} className="input" style={{ padding: '6px 10px', fontSize: 13 }}>
             {industries.map((i) => <option key={i} value={i}>{i === 'All' ? 'All industries' : i}</option>)}

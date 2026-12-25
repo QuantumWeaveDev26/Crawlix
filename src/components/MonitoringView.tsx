@@ -1,11 +1,12 @@
+import { SourceFields, readableValue } from './SourceFields';
 import { useEffect, useState } from 'react';
-import { ACTORS } from '../data/mockData';
-import type { ConsoleRun } from '../data/mockData';
+import { ACTORS } from '../data/catalog';
+import type { ConsoleRun } from '../data/catalog';
 import type { DatasetRecord } from './ActorDrawer';
 
 const TARGETS = [...ACTORS,
-  { id: 'integration-github', name: 'GitHub public import', sampleInput: { repository: 'QuantumWeaveDev26/Crawlix', resource: 'commits', maxItems: 20 } },
-  { id: 'integration-google-sheets', name: 'Google Sheets public import', sampleInput: { url: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0', maxRows: 1000 } }
+  { id: 'integration-github', name: 'GitHub public import', defaultInput: { repository: 'QuantumWeaveDev26/Crawlix', resource: 'commits', maxItems: 20 } },
+  { id: 'integration-google-sheets', name: 'Google Sheets public import', defaultInput: { url: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0', maxRows: 1000 } }
 ];
 type Task = { id: string; name: string; actorId: string; input: Record<string, unknown>; keyFields: string[]; watchFields: string[]; monitoring: boolean; deduplicate: boolean; minimumItems: number; running: boolean; lastStatus: string; lastError?: string; lastDatasetId?: string; baselineDatasetId?: string };
 type Alert = { id: string; taskName: string; kind: string; message: string; acknowledged: boolean; occurrences: number; createdAt: string; datasetId?: string };
@@ -63,8 +64,8 @@ export function MonitoringView({ onRunLogged, onOpenDataset, onSchedules, datase
     }); }}>
       <h2 style={{ fontSize: 18 }}>{editId ? 'Edit saved task' : 'Create saved task'}</h2>
       <label>Task name<input className="input" style={{ width: '100%' }} value={name} onChange={(e) => setName(e.target.value)} required /></label>
-      <label>Task source<select className="input" style={{ width: '100%' }} value={actorId} onChange={(e) => { setActorId(e.target.value); const target = TARGETS.find((t) => t.id === e.target.value); if (target) setInput(JSON.stringify(target.sampleInput, null, 2)); }}>{TARGETS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-      <label>Task input<textarea aria-label="Task input" className="input mono" style={{ width: '100%', minHeight: 130 }} value={input} onChange={(e) => setInput(e.target.value)} required /></label>
+      <label>Task source<select className="input" style={{ width: '100%' }} value={actorId} onChange={(e) => { setActorId(e.target.value); const target = TARGETS.find((t) => t.id === e.target.value); if (target) setInput(JSON.stringify(target.defaultInput, null, 2)); }}>{TARGETS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+      <SourceFields value={JSON.parse(input)} onChange={(value) => setInput(JSON.stringify(value))} />
       <label>Identity fields<input className="input" style={{ width: '100%' }} value={keyFields} onChange={(e) => setKeyFields(e.target.value)} placeholder="url, or Student Name; leave blank for automatic identity" /></label>
       <label>Watch fields<input className="input" style={{ width: '100%' }} value={watchFields} onChange={(e) => setWatchFields(e.target.value)} placeholder="title, metadata.description; blank watches all stable fields" /></label>
       <label>Minimum records<input type="number" className="input" min={0} max={100000} value={minimumItems} onChange={(e) => setMinimumItems(Number(e.target.value))} /></label>
@@ -89,7 +90,7 @@ export function MonitoringView({ onRunLogged, onOpenDataset, onSchedules, datase
     </article>)}
     <h2 style={{ fontSize: 19, margin: '24px 0 12px' }}>Run comparisons</h2>
     <label>Comparison task<select className="input" value={selectedTask} onChange={(e) => setSelectedTask(e.target.value)}><option value="">All tasks</option>{tasks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-    {comparisons.filter((c) => !selectedTask || c.taskId === selectedTask).map((c) => <details className="card" key={c.id} style={{ padding: 14, marginTop: 10 }}><summary>{c.taskName} · {c.state} · +{c.addedCount} / ~{c.updatedCount} / -{c.removedCount} · {new Date(c.createdAt).toLocaleString()}</summary><p className="mono" style={{ fontSize: 11, marginTop: 8 }}>Before: {c.beforeDatasetId || 'First baseline'} · After: {c.afterDatasetId}</p><pre className="mono" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 420, overflowY: 'auto', fontSize: 12 }}>{JSON.stringify({ added: c.added, updated: c.updated, removed: c.removed }, null, 2)}</pre><button className="btn btn-outline btn-sm" onClick={() => onOpenDataset(c.afterDatasetId)}>Open compared dataset</button></details>)}
+    {comparisons.filter((c) => !selectedTask || c.taskId === selectedTask).map((c) => <details className="card" key={c.id} style={{ padding: 14, marginTop: 10 }}><summary>{c.taskName} · {c.state} · +{c.addedCount} / ~{c.updatedCount} / -{c.removedCount} · {new Date(c.createdAt).toLocaleString()}</summary><p className="mono" style={{ fontSize: 11, marginTop: 8 }}>Before: {c.beforeDatasetId || 'First baseline'} · After: {c.afterDatasetId}</p><div style={{ lineHeight: 1.8, overflowWrap: 'anywhere' }}>{[['Added', c.added], ['Updated', c.updated], ['Removed', c.removed]].map(([label, rows]) => <p key={String(label)}><strong>{String(label)}:</strong> {readableValue(rows)}</p>)}</div><button className="btn btn-outline btn-sm" onClick={() => onOpenDataset(c.afterDatasetId)}>Open compared dataset</button></details>)}
     <h2 style={{ fontSize: 19, margin: '24px 0 12px' }}>Alerts ({alerts.filter((a) => !a.acknowledged).length} unread)</h2>
     <label style={{ display: 'flex', gap: 8 }}><input type="checkbox" checked={showAcknowledged} onChange={(e) => setShowAcknowledged(e.target.checked)} />Show acknowledged alerts</label>
     {alerts.filter((a) => showAcknowledged || !a.acknowledged).map((a) => <article className="card" key={a.id} style={{ padding: 14, marginTop: 10 }}><h3 style={{ fontSize: 15 }}>{a.taskName} · {a.kind}</h3><p style={{ fontSize: 13, margin: '8px 0', overflowWrap: 'anywhere' }}>{a.message}</p><p style={{ fontSize: 12 }}>{new Date(a.createdAt).toLocaleString()} · {a.occurrences} occurrence(s)</p><button className="btn btn-outline btn-sm" disabled={busy} onClick={() => void action(async () => { await request(`alerts/${a.id}`, 'PATCH', { acknowledged: !a.acknowledged }); })}>{a.acknowledged ? 'Mark unread' : 'Acknowledge'}</button></article>)}

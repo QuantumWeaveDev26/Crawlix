@@ -38,13 +38,13 @@ async function readBounded(response) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createFreeIntegrations({ fetchImpl = fetch } = {}) {
+export function createFreeIntegrations({ fetchImpl = fetch, githubToken = process.env.CRAWLIX_GITHUB_TOKEN || '' } = {}) {
   async function request(url, provider) {
     for (let hop = 0; hop < 6; hop++) {
       const host = new URL(url).hostname;
       if (provider === 'github' ? host !== 'api.github.com' : !(host === 'docs.google.com' || host.endsWith('.googleusercontent.com'))) throw fail('The source redirected outside its public data service.');
       let response;
-      try { response = await fetchImpl(url, { headers: { Accept: provider === 'github' ? 'application/vnd.github+json' : 'text/csv', 'User-Agent': 'Crawlix-FreeIntegrations/1.0' }, redirect: 'manual', signal: AbortSignal.timeout(20000) }); }
+      try { response = await fetchImpl(url, { headers: { Accept: provider === 'github' ? 'application/vnd.github+json' : 'text/csv', 'User-Agent': 'Crawlix-FreeIntegrations/1.0', ...(provider === 'github' && githubToken ? { Authorization: `Bearer ${githubToken}` } : {}) }, redirect: 'manual', signal: AbortSignal.timeout(20000) }); }
       catch { throw fail('Public source connection failed. Try again later.', 502); }
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get('location'); await response.body?.cancel();
@@ -53,7 +53,18 @@ export function createFreeIntegrations({ fetchImpl = fetch } = {}) {
         if (next.protocol !== 'https:' || next.username || next.password) throw fail('Public source returned an unsupported redirect.');
         url = next.href; continue;
       }
-      if (!response.ok) { await response.body?.cancel(); throw fail(`Public source returned HTTP ${response.status}. It may be private, missing or rate limited.`, response.status === 429 ? 429 : 502); }
+      if (!response.ok) {
+        const reset = Number(response.headers.get('x-ratelimit-reset'));
+        const retryHeader = Number(response.headers.get('retry-after'));
+        const limited = response.status === 429 || (provider === 'github' && response.status === 403 && (response.headers.get('x-ratelimit-remaining') === '0' || retryHeader > 0));
+        await response.body?.cancel();
+        if (limited) {
+          const retryAfterSeconds = Math.max(1, Number.isFinite(reset) && reset > 0 ? Math.ceil(reset - Date.now() / 1000) : retryHeader || 60);
+          const resetAt = new Date(Date.now() + retryAfterSeconds * 1000).toISOString();
+          throw Object.assign(fail(`${provider === 'github' ? 'GitHub public API' : 'Public source'} rate limit reached. Retry after ${resetAt}. No sample results were returned.`, 429), { retryAfterSeconds, resetAt });
+        }
+        throw fail(`Public source returned HTTP ${response.status}. It may be private or missing.`, 502);
+      }
       return { text: await readBounded(response), retrievalUrl: url };
     }
     throw fail('Public source redirected too many times.', 502);

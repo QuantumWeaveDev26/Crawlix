@@ -12,8 +12,8 @@ import { AiCommandModal } from './components/AiCommandModal';
 import { AuthModal } from './components/AuthModal';
 import type { AuthUser } from './components/AuthModal';
 import { DocsLegalView } from './components/DocsLegalView';
-import { ACTORS } from './data/mockData';
-import type { RouteKey, Actor, ConsoleRun } from './data/mockData';
+import { ACTORS } from './data/catalog';
+import type { RouteKey, Actor, ConsoleRun } from './data/catalog';
 
 const VALID_ROUTES: RouteKey[] = ['home', 'store', 'pricing', 'console', 'docs', 'legal'];
 
@@ -129,11 +129,10 @@ export function App() {
         actorId: actor.id,
         actorName: actor.name,
         actorSlug: actor.slug,
-        input: actor.sampleInput,
+        input: actor.defaultInput,
         volume: 100,
         estCost: actor.costPer1k * 0.1,
-        useLiveCrawl: true,
-        fallbackOutput: actor.sampleOutput
+        useLiveCrawl: true
       })
     });
     const data = await res.json();

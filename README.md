@@ -1,6 +1,6 @@
 # Crawlix
 
-Web data platform for AI agents with live crawling, transparent pricing, visual end-to-end workflows, persistent storage, and a built-in JSON-RPC 2.0 MCP server.
+Web data platform for AI agents with live public-data collection, scheduled monitoring, visual workflows, persistent storage, and a built-in JSON-RPC 2.0 MCP server.
 
 ## Run Locally
 ```bash
@@ -22,7 +22,7 @@ docker run -p 8080:8080 crawlix
 ```
 
 ## Environment Variables
-Copy `.env.example` to `.env` and fill in optional credentials for Stripe, OAuth, rotating proxies (`APIFY_PROXY_URL`), `x402`, and Docker execution (`DOCKER_ENABLED=1`).
+Use `.env.example` as a configuration reference. Supply environment variables to the Node process; the server does not automatically load .env files. Public sources work without paid credentials. OAuth, payments, proxy routing and container execution are not implemented by adding credentials. An optional `CRAWLIX_GITHUB_TOKEN` increases the GitHub read quota; the connector still rejects private repositories and performs public reads only. Never commit tokens.
 
 ## Automatic scheduling
 
@@ -65,12 +65,12 @@ Provider references: [SEC APIs](https://www.sec.gov/search-filings/edgar-applica
 - `POST /api/runs`: `{ actorId, input, useLiveCrawl: true }`.
 - MCP exposes `run-public-actor`, `list-public-providers`, `website-content-crawler`, `import-public-data`, and `list-datasets`.
 
-The explicit `useLiveCrawl:false` API path remains only for backward compatibility/tests; neither the scheduler nor the live UI uses it.
+Sample execution (`useLiveCrawl:false` or supplied fallback output) is rejected before creating results. Runtime results always come from live providers.
 
 ## Tests and verification
 
 - `npm run build`: TypeScript and production Vite build.
-- `npm run test:unit`: 34 scheduler/adapter/monitoring tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
+- `npm run test:unit`: 38 scheduler/adapter/monitoring/cleanup tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
 - `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
 - `npm run test:integrations`: 17 checks for production pages/bundles, error routes, nested database creation, MCP provider discovery, webhook payload/status/failure handling through a controlled local HTTP receiver, and explicit unsupported-integration errors. No third-party notification is sent.
 - `npm run test:smoke`: 56 isolated API regression checks on port 5185.
@@ -78,7 +78,7 @@ The explicit `useLiveCrawl:false` API path remains only for backward compatibili
 
 Node 22.14+ is supported; Node 24 is recommended and used by the Docker image. Set AUDIT_PORT or LIVE_TEST_PORT to change test ports. Do not run two Node processes against the same database; the scheduler is a single-process local worker.
 
-Live payments, remote OAuth, private social data, proxy routing and browser/container execution remain outside this free-public-source release. Plan buttons remain a local preview, not a real billing transaction.
+Live payments, remote OAuth, private social data, proxy routing and browser/container execution remain outside this free-public-source release. Paid-plan controls have been removed; legacy checkout requests return an explicit unavailable error.
 
 ## Restart regression check — 2026-12-25
 
@@ -92,9 +92,9 @@ TikTok, Instagram and YouTube channel schedules were created in the UI and compl
 
 ## Integration boundaries and latest audit
 
-The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. GitHub public data and public Google Sheets imports are available in Free Integrations. Remote OAuth, account-based Slack/Zapier/n8n destinations, private Google data and GitHub writes still require account setup. Generated tokens do not provide multi-user workspace isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
+The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. GitHub public data and public Google Sheets imports are available in Free Integrations. Remote OAuth, account-based Slack/Zapier/n8n destinations, private Google data and GitHub writes still require account setup. The shared local workspace does not enforce API tokens or provide multi-user isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
 
-The latest local audit passed the build, 34 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; an actual MCP SDK client now also passes discovery, import and saved-dataset lookup. Branded third-party client apps were not tested. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
+The latest local audit passed the build, 38 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; an actual MCP SDK client now also passes discovery, import and saved-dataset lookup. Branded third-party client apps were not tested. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
 
 The published [verification report](VERIFICATION.md) records the completed audit, fixes, reproduction commands and integration limits.
 
@@ -106,7 +106,7 @@ Open `#/console?tab=integrations` or use `POST /api/integrations/import`:
 {"provider":"github","input":{"repository":"QuantumWeaveDev26/Crawlix","resource":"commits","maxItems":20}}
 ```
 
-GitHub supports public repository metadata, commits, issues (excluding pull requests) and releases. Reads are limited to the first API page, at most 100 records, with no token or write access. Public API rate limits apply; an empty list remains empty.
+GitHub supports public repository metadata, commits, issues (excluding pull requests) and releases. Reads are limited to the first API page, at most 100 records, with no write access. Optional public-read authentication can be supplied through `CRAWLIX_GITHUB_TOKEN`. Public API rate limits apply; an empty list remains empty.
 
 ```json
 {"provider":"google-sheets","input":{"url":"https://docs.google.com/spreadsheets/d/YOUR_PUBLIC_SHEET_ID/edit#gid=0","maxRows":1000}}
@@ -147,3 +147,12 @@ Tasks support all current public Actors plus GitHub and Google Sheets imports. S
 Storage now supports row search, filtered CSV/JSON exports, and an original-preserving deduplicated copy. Collection timing fields are ignored during monitoring to prevent timestamp-only alerts. Comparison history retains 100 entries and alerts retain 500. Full local verification details are in `outputs/monitoring-verification.json` (excluded from Git).
 
 Run `npm run test:monitoring:live` for actual public GitHub/Sheets monitoring, automatic execution, duplicate removal, quality/failure alerts and restart persistence checks. The explicit GitHub change test compares intentionally different result windows of real records, rather than claiming a spontaneous upstream edit occurred during the test.
+
+
+## Clean frontend and workspace data
+
+The frontend uses labeled forms and tables instead of code snippets, raw JSON editors or API examples. API documentation remains in the repository. Downloaded JSON remains available for actual data exports. The source finder uses local keyword matching and does not claim to be an AI model.
+
+Fresh workspaces start empty, with no fabricated users, reviews, usage figures, tokens, queues, credits or schedules. The migration removes only exact known untouched seed entries. Explicit old sandbox results are archived under `archivedDemoData`; real and unclassified history is retained. Legacy datasets without source provenance display a warning.
+
+GitHub quota exhaustion returns HTTP 429 with reset information and Retry-After. The latest public GitHub tests used an approved existing credential temporarily in test-process memory, with no token saved to the project. Other providers were checked without paid credentials. See [VERIFICATION.md](VERIFICATION.md) for current evidence and limitations.

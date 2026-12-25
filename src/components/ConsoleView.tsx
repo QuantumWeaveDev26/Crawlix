@@ -1,3 +1,4 @@
+import { readableValue } from './SourceFields';
 import React, { useState, useEffect } from 'react';
 import {
   Activity, GitBranch, Database, Zap, Shield, Clock, Play, Download,
@@ -7,8 +8,8 @@ import { SchedulesView } from './SchedulesView';
 import { MonitoringView } from './MonitoringView';
 import { IntegrationsView } from './IntegrationsView';
 import { ProvidersView } from './ProvidersView';
-import { ACTORS } from '../data/mockData';
-import type { ConsoleRun, Actor } from '../data/mockData';
+import { ACTORS } from '../data/catalog';
+import type { ConsoleRun, Actor } from '../data/catalog';
 import type { DatasetRecord } from './ActorDrawer';
 
 export interface TokenRecord {
@@ -59,7 +60,7 @@ type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedul
 
 function formatDatasetValue(value: unknown): string {
   if (value == null) return '';
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return readableValue(value);
 }
 
 export const ConsoleView: React.FC<ConsoleViewProps> = ({
@@ -132,7 +133,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     const timer = window.setInterval(() => void refresh(), 3000);
     return () => { active = false; window.clearInterval(timer); };
   }, [tab]);
-  const [selectedDsId, setSelectedDsId] = useState(datasets[0]?.id || '');
+  const [selectedDsId, setSelectedDsId] = useState(new URLSearchParams(window.location.hash.split('?')[1] || '').get('dataset') || datasets[0]?.id || '');
+  useEffect(() => { if (tab === 'storage' && selectedDsId) window.history.replaceState(null, '', `#/console?tab=storage&dataset=${encodeURIComponent(selectedDsId)}`); }, [tab, selectedDsId]);
   const [newKvKey, setNewKvKey] = useState('');
   const [newKvVal, setNewKvVal] = useState('');
   const [pipelineRunning, setPipelineRunning] = useState(false);
@@ -141,8 +143,6 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   const [workflowUrl, setWorkflowUrl] = useState('https://example.com');
   const [workflowError, setWorkflowError] = useState('');
   const [workflowOutput, setWorkflowOutput] = useState<DatasetRecord | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [newTokenLabel, setNewTokenLabel] = useState('');
   const [mcpTestOutput, setMcpTestOutput] = useState('');
 
   useEffect(() => {
@@ -238,35 +238,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     if (res.ok) onKvChange(await res.json());
   });
 
-  const createToken = async () =>  performAction(async () => {
-    const res = await apiRequest('/api/tokens', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label: newTokenLabel.trim() || 'API Token' })
-    });
-    if (res.ok) {
-      const created = await res.json();
-      onTokensChange([created, ...tokens]);
-      setNewTokenLabel('');
-    }
+  const testMcpEndpoint = () => performAction(async () => {
+    const response = await apiRequest('/api/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    const data = await response.json(); if (data.error) throw new Error(data.error.message || 'MCP request failed');
+    setMcpTestOutput(`Connected successfully. ${data.result?.tools?.length || 0} tools available: ${(data.result?.tools || []).map((tool: { name: string }) => tool.name.replaceAll('-', ' ')).join(', ')}.`);
   });
-
-  const revokeToken = async (id: string) =>  performAction(async () => {
-    const res = await apiRequest(`/api/tokens/${id}`, { method: 'DELETE' });
-    if (res.ok) onTokensChange(tokens.filter((t) => t.id !== id));
-  });
-
-  const testMcpEndpoint = async () =>  performAction(async () => {
-    setMcpTestOutput('Calling POST /api/mcp (tools/list)...');
-    const res = await apiRequest('/api/mcp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
-    });
-    const json = await res.json();
-    setMcpTestOutput(JSON.stringify(json, null, 2));
-  });
-
   const addSchedule = async () =>  performAction(async () => {
     const res = await apiRequest('/api/schedules', {
       method: 'POST',
@@ -297,7 +273,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     { key: 'runs', label: 'Actors & Runs', icon: <Activity size={16} /> },
     { key: 'pipeline', label: 'Pipeline Builder', icon: <GitBranch size={16} />, badge: '2.0' },
     { key: 'storage', label: 'Storage Explorer', icon: <Database size={16} /> },
-    { key: 'mcp', label: 'AI & MCP Hub', icon: <Zap size={16} />, badge: 'x402' },
+    { key: 'mcp', label: 'AI & MCP Hub', icon: <Zap size={16} /> },
     { key: 'monitoring', label: 'Tasks & Alerts', icon: <Activity size={16} /> },
     { key: 'integrations', label: 'Free Integrations', icon: <GitBranch size={16} /> },
     { key: 'providers', label: 'Live Public Sources', icon: <Zap size={16} /> },
@@ -629,6 +605,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                     <button className="btn btn-outline btn-sm" disabled={!filteredDataset?.items.length} onClick={() => filteredDataset && downloadDataset(filteredDataset, 'json')}><Download size={14} /> Export JSON</button>
                   </div>
                 </div>
+                {activeDataset && !activeDataset.provider && !activeDataset.provenance && !activeDataset.items.some((row) => row.source) && <p style={{ fontSize: 12, marginBottom: 10 }}>Legacy dataset: source provenance is unavailable. Existing data is retained; run the source again to verify current results.</p>}
                 {activeDataset?.deduplication && <p style={{ fontSize: 12, marginBottom: 10 }}>Deduplication: {activeDataset.deduplication.rawCount ?? activeDataset.items.length + activeDataset.deduplication.removedCount} input records; {activeDataset.deduplication.removedCount} duplicates removed; {activeDataset.items.length} saved.</p>}
                 {activeDataset?.monitoring && <p style={{ fontSize: 12, marginBottom: 10 }}>Monitoring: {activeDataset.monitoring.state}.</p>}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
@@ -674,7 +651,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                   <div key={k} className="card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div className="mono" style={{ fontSize: 13, fontWeight: 600, color: '#60a5fa', marginBottom: 4 }}>{k}</div>
-                      <pre className="mono" style={{ fontSize: 12, color: '#d4d4d8', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{v}</pre>
+                      <p style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{v}</p>
                     </div>
                     <button className="btn btn-ghost btn-sm" onClick={() => deleteKv(k)} aria-label={`Delete ${k}`}><Trash2 size={14} /></button>
                   </div>
@@ -762,7 +739,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
         {tab === 'mcp' && (
           <div>
             <h1 style={{ fontSize: 24, fontWeight: 600, marginBottom: 6 }}>AI & MCP Hub</h1>
-            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginBottom: 24 }}>Connect AI clients, manage API tokens, and set daily spending limits.</p>
+            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginBottom: 24 }}>Connect local MCP clients and set an estimated run budget. This shared local build does not enforce API tokens.</p>
             <div className="runs-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16, marginBottom: 16 }}>
               <div className="card" style={{ padding: 20, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 14 }}>
@@ -783,38 +760,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                 </div>
                 <div className="mono" style={{ fontSize: 12, color: '#a5b4fc', marginBottom: 10, overflowWrap: 'anywhere' }}>POST /api/mcp</div>
                 {mcpTestOutput && (
-                  <pre className="mono" style={{ fontSize: 11.5, background: '#050508', padding: 12, borderRadius: 8, maxHeight: 200, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: '#4ade80', border: '1px solid var(--border)' }}>
-                    {mcpTestOutput}
-                  </pre>
+                  <p style={{ fontSize: 11.5, background: '#050508', padding: 12, borderRadius: 8, maxHeight: 200, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: '#4ade80', border: '1px solid var(--border)' }}>{mcpTestOutput}</p>
                 )}
               </div>
             </div>
 
-            <div className="card" style={{ padding: 20 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-                <span style={{ fontWeight: 600 }}>API Tokens ({tokens.length})</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input placeholder="Token label" value={newTokenLabel} onChange={(e) => setNewTokenLabel(e.target.value)} className="input" style={{ padding: '6px 10px', fontSize: 13 }} />
-                  <button className="btn btn-white btn-sm" onClick={createToken}><Plus size={13} /> Generate</button>
-                </div>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {tokens.map((t) => (
-                  <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', background: '#050507', borderRadius: 8, border: '1px solid var(--border)' }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>{t.label}</div>
-                      <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.value}</div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button className="btn btn-outline btn-sm" aria-label="Copy token" onClick={() => { navigator.clipboard.writeText(t.value); setCopiedId(t.id); setTimeout(() => setCopiedId(null), 1400); }}>
-                        {copiedId === t.id ? <Check size={13} /> : <Copy size={13} />}
-                      </button>
-                      <button className="btn btn-ghost btn-sm" onClick={() => revokeToken(t.id)} aria-label="Revoke token"><Trash2 size={13} /></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <div className="card" style={{ padding: 20 }}><h2 style={{ fontSize: 16 }}>Local MCP access</h2><p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 10 }}>The local MCP endpoint has no token enforcement or remote OAuth. Use Test tools/list to verify the running endpoint. Account isolation and remote access controls are not implemented.</p></div>
           </div>
         )}
 
@@ -826,7 +777,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
               {[
                 ['Active Proxy Mode', proxyProvider, runnerCaps?.proxyConfigured ? 'Configured' : 'Local direct', 'DATACENTER / RESIDENTIAL'],
                 ['Live HTTP Crawler', 'Node fetch + Markdown', runnerCaps?.httpCrawler ? 'Active' : 'Offline', 'No Docker required'],
-                ['Docker Runner', 'DOCKER_ENABLED=1', runnerCaps?.dockerAvailable ? 'Available' : 'Disabled', 'Optional container mode']
+                ['Docker Runner', 'DOCKER_ENABLED=1', runnerCaps?.dockerAvailable ? 'Available' : 'Disabled', 'Execution not implemented']
               ].map(([name, cap, rate, meta]) => (
                 <div key={name} className="card" style={{ padding: 20 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -843,7 +794,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {Object.entries(runnerCaps || {}).map(([k, v]) => (
                   <span key={k} className={`badge ${v ? 'badge-green' : 'badge-neutral'}`}>
-                    {k}: {v ? 'Ready' : 'Not set'}
+                    {k}: {v ? 'Configured' : 'Not configured'}
                   </span>
                 ))}
               </div>

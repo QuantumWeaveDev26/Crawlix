@@ -11,7 +11,7 @@ const directory = mkdtempSync(path.join(tmpdir(), 'crawlix-free-integrations-'))
 const dbPath = path.join(directory, 'db.json');
 const child = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: port, CRAWLIX_DB_PATH: dbPath, SCHEDULER_ENABLED: '0' }, windowsHide: true, stdio: 'pipe' });
 const base = `http://127.0.0.1:${port}/api/`;
-const report = { at: new Date().toISOString(), paidApis: false, credentialsUsed: false, sampleFallback: false, cases: [] };
+const report = { at: new Date().toISOString(), paidApis: false, credentialsUsed: Boolean(process.env.CRAWLIX_GITHUB_TOKEN), sampleFallback: false, cases: [] };
 const client = new Client({ name: 'crawlix-real-client-verification', version: '1.0.0' });
 let clientError;
 client.onerror = (error) => { clientError = error.message; };

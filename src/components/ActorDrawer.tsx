@@ -1,12 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import { SourceFields, readableValue } from './SourceFields';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Play, Copy, Check, Download, ShieldCheck, Zap, Terminal, Table, Code2, Coins, SlidersHorizontal } from 'lucide-react';
-import type { Actor, ConsoleRun } from '../data/mockData';
+import type { Actor, ConsoleRun } from '../data/catalog';
 
 export interface DatasetRecord {
   id: string;
   name: string;
   actorSlug: string;
   updatedAt: string;
+  provider?: string;
+  provenance?: { source: string; sourceUrl?: string; fetchedAt?: string };
   items: Record<string, unknown>[];
   deduplication?: { rawCount?: number; removedCount: number; duplicateCount?: number; keyFields: string[] };
   monitoring?: { state: string; addedCount?: number; updatedCount?: number; removedCount?: number };
@@ -27,41 +30,37 @@ function formatFieldLabel(key: string): string {
 }
 
 export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunLogged }) => {
+  const activeRequest = useRef<AbortController | null>(null);
   const [tab, setTab] = useState<'input' | 'output' | 'mcp'>('input');
-  const [inputMode, setInputMode] = useState<'form' | 'json'>('form');
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
-  const [fieldDrafts, setFieldDrafts] = useState<Record<string, string>>({});
-  const [inputJson, setInputJson] = useState('');
-  const [volume, setVolume] = useState(1000);
+  const volume = 1;
   const [providerNote, setProviderNote] = useState('Fetching live provider capabilities…');
   const [running, setRunning] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [hasResult, setHasResult] = useState(false);
   const [outputRows, setOutputRows] = useState<Record<string, unknown>[]>([]);
-  const [outputMode, setOutputMode] = useState<'table' | 'json'>('table');
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    let active = true;
     if (actor) {
       setProviderNote('Fetching live provider capabilities…');
       fetch('/api/providers').then((response) => response.json()).then((data) => {
         const provider = data.providers?.find((row: { id: string }) => row.id === actor.id);
-        if (provider) setProviderNote(`${provider.source}: ${provider.capability}`);
-      }).catch(() => setProviderNote('Provider API unavailable.'));
-      setFormValues(structuredClone(actor.sampleInput));
-      setFieldDrafts({});
-      setInputJson(JSON.stringify(actor.sampleInput, null, 2));
+        if (provider && active) setProviderNote(`${provider.source}: ${provider.capability}`);
+      }).catch(() => { if (active) setProviderNote('Provider API unavailable.'); });
+      setFormValues(structuredClone(actor.defaultInput));
       setOutputRows([]);
       setLogs([]);
       setHasResult(false);
       setRunning(false);
       setErrorMsg('');
       setTab('input');
-      setInputMode('form');
-      setVolume(1000);
+
 
     }
+    return () => { active = false; activeRequest.current?.abort(); };
   }, [actor]);
 
   useEffect(() => {
@@ -76,31 +75,12 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
 
   const estCost = actor.costPer1k === 0 ? 0 : (actor.costPer1k * volume) / 1000;
 
-  const updateFormField = (key: string, value: unknown) => {
-    setFormValues((prev) => {
-      const next = { ...prev, [key]: value };
-      setInputJson(JSON.stringify(next, null, 2));
-      return next;
-    });
-  };
-
   const handleRun = async () => {
     setErrorMsg('');
-    let parsedInput: Record<string, unknown> = formValues;
-    if (inputMode === 'json') {
-      try {
-        parsedInput = JSON.parse(inputJson || '{}');
-        if (!parsedInput || typeof parsedInput !== 'object' || Array.isArray(parsedInput)) {
-          setErrorMsg('Actor input must be a JSON object.');
-          return;
-        }
-        setFormValues(parsedInput);
-      } catch {
-        setErrorMsg('Please fix the JSON syntax before running.');
-        return;
-      }
-    }
+    const parsedInput = formValues;
 
+    const controller = new AbortController();
+    activeRequest.current?.abort(); activeRequest.current = controller;
     setTab('input');
     setRunning(true);
     setHasResult(false);
@@ -108,6 +88,7 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
 
     try {
       const res = await fetch('/api/runs', {
+        signal: controller.signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -122,17 +103,19 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
       });
 
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (!res.ok) { if (data.run) onRunLogged?.(data.run); throw new Error(data.error || `API returned HTTP ${res.status}`); }
       setLogs(data.run.logs || []);
       setOutputRows(data.dataset?.items || []);
       setHasResult(true);
       onRunLogged?.(data.run, data.dataset);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : 'Request failed';
       setLogs((prev) => [...prev, `[ERROR] Could not run (${msg}).`]);
       setErrorMsg(`Run failed: ${msg}`);
     } finally {
-      setRunning(false);
+      if (!controller.signal.aborted) setRunning(false);
     }
   };
 
@@ -152,105 +135,8 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
     URL.revokeObjectURL(url);
   };
 
-  let apiInput: Record<string, unknown> | null = formValues;
-  if (inputMode === 'json') {
-    try {
-      const parsed = JSON.parse(inputJson);
-      apiInput = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-    } catch { apiInput = null; }
-  }
-  const apiBody = apiInput ? JSON.stringify({ actorId: actor.id, actorSlug: actor.slug, input: apiInput, useLiveCrawl: true }).replace(/'/g, "'\"'\"'") : null;
   const columns = outputRows.length > 0 ? Object.keys(outputRows[0]) : [];
-  const mcpSnippet = `{
-  "mcpServers": {
-    "Crawlix-2": {
-      "url": "${window.location.origin}/api/mcp"
-    }
-  }
-}`;
 
-  const renderFriendlyField = (key: string, value: unknown) => {
-    const label = formatFieldLabel(key);
-
-    if (typeof value === 'boolean') {
-      return (
-        <label
-          key={key}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '12px 14px',
-            borderRadius: 10,
-            background: '#0d0d13',
-            border: '1px solid var(--border)',
-            cursor: 'pointer'
-          }}
-        >
-          <span style={{ fontSize: 13.5, fontWeight: 500, color: '#f4f4f5' }}>{label}</span>
-          <input
-            type="checkbox"
-            checked={value}
-            onChange={(e) => updateFormField(key, e.target.checked)}
-            style={{ width: 18, height: 18, accentColor: '#ff7a3d', cursor: 'pointer' }}
-          />
-        </label>
-      );
-    }
-
-    if (typeof value === 'number') {
-      return (
-        <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: '#e4e4e7' }}>{label}</label>
-          <input
-            type="number"
-            value={value}
-            onChange={(e) => updateFormField(key, Number(e.target.value))}
-            className="input"
-            style={{ width: '100%' }}
-          />
-        </div>
-      );
-    }
-
-    if (Array.isArray(value)) {
-      const displayText = value
-        .map((item) => (typeof item === 'object' && item !== null && 'url' in item ? String((item as { url: unknown }).url) : String(item)))
-        .join(', ');
-      return (
-        <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: '#e4e4e7' }}>
-            {label} <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 400 }}>(comma-separated)</span>
-          </label>
-          <input
-            type="text"
-            value={fieldDrafts[key] ?? displayText}
-            onChange={(e) => {
-              setFieldDrafts((prev) => ({ ...prev, [key]: e.target.value }));
-              const parts = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
-              const isUrlObjectList = value.length > 0 && typeof value[0] === 'object' && value[0] !== null && 'url' in value[0];
-              updateFormField(key, isUrlObjectList ? parts.map((u) => ({ url: u })) : parts);
-            }}
-            className="input"
-            style={{ width: '100%' }}
-          />
-        </div>
-      );
-    }
-
-    return (
-      <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <label style={{ fontSize: 13, fontWeight: 500, color: '#e4e4e7' }}>{label}</label>
-        <input
-          type="text"
-          value={String(value ?? '')}
-          onChange={(e) => updateFormField(key, e.target.value)}
-          className="input"
-          style={{ width: '100%' }}
-        />
-      </div>
-    );
-  };
 
   return (
     <div
@@ -330,7 +216,7 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
           {([
             ['input', 'Configure & Run'],
             ['output', `Results (${outputRows.length})`],
-            ['mcp', 'API & MCP']
+            ['mcp', 'Connections']
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -358,80 +244,10 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
             <>
               <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{actor.description}</p>
 
-              {/* Cost Slider Card (never clips horizontally) */}
-              <div className="card" style={{ padding: 16, width: '100%', minWidth: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 600, color: '#fff' }}>Estimated Cost</span>
-                  <span className="tabular" style={{ fontSize: 18, fontWeight: 700, color: '#ff7a3d', whiteSpace: 'nowrap' }}>
-                    {estCost === 0 ? 'Free' : `$${estCost.toFixed(2)}`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={100}
-                  max={25000}
-                  step={100}
-                  value={volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  style={{ width: '100%', display: 'block', accentColor: '#ff7a3d' }}
-                />
-                <div
-                  className="tabular"
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6, flexWrap: 'wrap' }}
-                >
-                  <span>100</span>
-                  <span style={{ color: '#e4e4e7', fontWeight: 500 }}>Target: {volume.toLocaleString()} items</span>
-                  <span>25,000</span>
-                </div>
-              </div>
+              <p style={{ fontSize: 13 }}>Free public source. Result limits are controlled by the saved input fields below.</p>
 
-              {/* Simple Form vs Developer JSON Toggle */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 600, color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <SlidersHorizontal size={14} color="#a5b4fc" /> Settings
-                  </span>
-                  <div style={{ display: 'flex', gap: 4, background: '#0e0e14', padding: 3, borderRadius: 8, border: '1px solid var(--border)' }}>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${inputMode === 'form' ? 'btn-white' : 'btn-ghost'}`}
-                      style={{ padding: '4px 10px', fontSize: 12, borderRadius: 6 }}
-                      onClick={() => {
-                        try { const parsed = JSON.parse(inputJson || '{}');
-                          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Actor input must be a JSON object.');
-                          setFormValues(parsed); setFieldDrafts({}); setInputMode('form'); setErrorMsg('');
-                        } catch { setErrorMsg('Enter a valid JSON object before switching to Simple Form.'); }
-                      }}
-                    >
-                      Simple Form
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${inputMode === 'json' ? 'btn-white' : 'btn-ghost'}`}
-                      style={{ padding: '4px 10px', fontSize: 12, borderRadius: 6 }}
-                      onClick={() => setInputMode('json')}
-                    >
-                      Advanced JSON
-                    </button>
-                  </div>
-                </div>
-
-                {inputMode === 'form' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {Object.entries(formValues).map(([k, v]) => renderFriendlyField(k, v))}
-                  </div>
-                ) : (
-                  <textarea
-                    value={inputJson}
-                    onChange={(e) => setInputJson(e.target.value)}
-                    rows={9}
-                    className="input mono"
-                    style={{ width: '100%', minHeight: 200, fontSize: 12.5, lineHeight: 1.55, resize: 'vertical' }}
-                  />
-                )}
-                {errorMsg && <div style={{ color: '#f87171', fontSize: 12.5 }}>{errorMsg}</div>}
-              </div>
-
+              <SourceFields value={formValues} onChange={setFormValues} />
+              {errorMsg && <p role="alert" style={{ color: '#f87171' }}>{errorMsg}</p>}
               {logs.length > 0 && (
                 <div className="card" style={{ padding: 14, background: '#050508' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
@@ -459,20 +275,13 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
           {tab === 'output' && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button className={`btn btn-sm ${outputMode === 'table' ? 'btn-white' : 'btn-outline'}`} onClick={() => setOutputMode('table')}>
-                    <Table size={13} /> Table
-                  </button>
-                  <button className={`btn btn-sm ${outputMode === 'json' ? 'btn-white' : 'btn-outline'}`} onClick={() => setOutputMode('json')}>
-                    <Code2 size={13} /> JSON
-                  </button>
-                </div>
+                <span>Saved records</span>
                 <button className="btn btn-outline btn-sm" onClick={handleDownloadJson}>
                   <Download size={13} /> Download JSON
                 </button>
               </div>
 
-              {outputMode === 'table' ? (
+              {(
                 <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
                     <thead>
@@ -489,7 +298,7 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
                         <tr key={idx} style={{ borderBottom: '1px solid var(--border)' }}>
                           {columns.map((c) => (
                             <td key={c} style={{ padding: '10px 12px', color: '#e4e4e7', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {typeof row[c] === 'object' && row[c] !== null ? JSON.stringify(row[c]) : String(row[c] ?? '')}
+                              {readableValue(row[c])}
                             </td>
                           ))}
                         </tr>
@@ -497,37 +306,12 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
                     </tbody>
                   </table>
                 </div>
-              ) : (
-                <pre className="card mono" style={{ padding: 16, fontSize: 12, lineHeight: 1.55, overflowX: 'auto', background: '#050508', color: '#e4e4e7' }}>
-                  {JSON.stringify(outputRows, null, 2)}
-                </pre>
               )}
             </>
           )}
 
-          {tab === 'mcp' && (
-            <>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500 }}>Connect to AI Clients (MCP)</span>
-                  <button className="btn btn-outline btn-sm" onClick={() => handleCopy(mcpSnippet)}>
-                    {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-                <pre className="card mono" style={{ padding: 16, fontSize: 12.5, lineHeight: 1.55, overflowX: 'auto', background: '#050508', color: '#a5b4fc' }}>
-                  {mcpSnippet}
-                </pre>
-              </div>
-              <div>
-                <span style={{ display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 8 }}>REST API Trigger</span>
-                <pre className="card mono" style={{ padding: 16, fontSize: 12, lineHeight: 1.55, overflowX: 'auto', background: '#050508', color: '#d4d4d8' }}>
-{apiBody ? `curl -X POST "${window.location.origin}/api/runs" \\
-  -H "Content-Type: application/json" \\
-  -d '${apiBody}'` : 'Enter a valid JSON object in Configure & Run to generate the API request.'}
-                </pre>
-              </div>
-            </>
-          )}
+          {tab === 'mcp' && <div className="card" style={{ padding: 20 }}><h3>Local AI connection</h3><p style={{ margin: '12px 0', color: 'var(--text-secondary)' }}>Use the local endpoint in your compatible AI client. Connection instructions are available in the project documentation.</p><button className="btn btn-outline" onClick={() => handleCopy(`${window.location.origin}/api/mcp`)}>{copied ? 'Copied' : 'Copy connection address'}</button></div>}
+
         </div>
 
         <p style={{ padding: '8px 20px', fontSize: 12, color: 'var(--text-muted)' }}>{providerNote}</p>

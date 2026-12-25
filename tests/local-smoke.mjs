@@ -21,7 +21,7 @@ try {
  r=await req('/api/auth/login','POST',{email:'AUDIT@example.test',password:'Local-Audit-123!'});check('login email normalization',()=>assert.equal(r.status,200));
  r=await req('/api/auth/me','GET',undefined,token);check('session restore',()=>assert.equal(r.data.user.email,'audit@example.test'));
  await req('/api/auth/logout','POST',{},token);r=await req('/api/auth/me','GET',undefined,token);check('logout invalidates session',()=>assert.equal(r.status,401));
- for(const planId of ['free','starter','scale','business']){r=await req('/api/billing/checkout','POST',{planId});check('local plan '+planId,()=>assert.equal(r.status,200));}
+ for(const planId of ['free','starter','scale','business']){r=await req('/api/billing/checkout','POST',{planId});check('paid plan is unavailable '+planId,()=>assert.equal(r.status,501));}
  r=await req('/api/billing/checkout','POST',{planId:'unknown'});check('unknown plan error',()=>assert.equal(r.status,400));
  r=await req('/api/settings','PATCH',{dailyCapUsd:30});check('save settings',()=>assert.equal(r.data.dailyCapUsd,30));
  r=await req('/api/tokens','POST',{label:'Disposable audit token'});const tokenId=r.data.id;check('generate token',()=>assert.equal(r.status,201));
@@ -45,8 +45,8 @@ try {
  r=await rpc('tools/call',{name:'website-content-crawler',arguments:{url:'brandmintai.io'}});check('MCP live crawl',()=>assert.match(JSON.parse(r.data.result.content[0].text).title,/BrandMint/i));
  r=await rpc('tools/call',{name:'website-content-crawler',arguments:{url:'https://nonexistent-crawlix-audit.invalid'}});check('MCP tool failure uses isError',()=>assert.equal(r.data.result.isError,true));
  r=await rpc('unknown');check('MCP unknown method',()=>assert.equal(r.data.error.code,-32601));
- const {ACTORS}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(readFileSync('src/data/mockData.ts','utf8'))).toString('base64'));
- for(const actor of ACTORS){r=await req('/api/runs','POST',{actorId:actor.id,actorSlug:actor.slug,input:actor.sampleInput,useLiveCrawl:false,fallbackOutput:actor.sampleOutput});check('explicit sandbox '+actor.id,()=>{assert.equal(r.status,201);assert.equal(r.data.run.mode,'sandbox');assert.deepEqual(r.data.dataset.items,actor.sampleOutput);});}
+ const {ACTORS}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(readFileSync('src/data/catalog.ts','utf8'))).toString('base64'));
+ for(const actor of ACTORS){r=await req('/api/runs','POST',{actorId:actor.id,actorSlug:actor.slug,input:actor.defaultInput,useLiveCrawl:false,fallbackOutput:[{marker:'must-not-be-returned'}]});check('sample execution rejected '+actor.id,()=>{assert.equal(r.status,400);assert.equal(r.data.dataset,undefined);});}
  r=await req('/api/runs','POST',{input:{url:'brandmintai.io'},useLiveCrawl:true});const runId=r.data.run.id, datasetId=r.data.dataset.id;check('live run and persisted dataset',()=>assert.match(r.data.dataset.items[0].title,/BrandMint/));
  r=await req('/api/datasets/'+datasetId);check('get dataset',()=>assert.equal(r.data.id,datasetId));
  r=await req('/api/runs/'+runId,'DELETE');check('delete run',()=>assert.equal(r.status,200));
@@ -57,8 +57,8 @@ try {
  r=await req('/api/runs','POST',{input:[],useLiveCrawl:true});check('array actor input rejected',()=>assert.equal(r.status,400));
  r=await req('/api/runs','POST',{actorId:'youtube-scraper',input:{searchKeywords:'web scraping'},useLiveCrawl:true});check('unsupported keyword search gives explicit 422',()=>assert.equal(r.status,422));
  await req('/api/settings','PATCH',{dailyCapUsd:1});
- r=await req('/api/runs','POST',{input:{},useLiveCrawl:false,estCost:0.75});check('estimated budget first run',()=>assert.equal(r.status,201));
- r=await req('/api/runs','POST',{input:{},useLiveCrawl:false,estCost:0.5});check('daily budget blocks cumulative excess',()=>assert.equal(r.status,429));
+ r=await req('/api/runs','POST',{input:{url:'https://example.com'},useLiveCrawl:true,estCost:0.75});check('estimated budget first run',()=>assert.equal(r.status,201));
+ r=await req('/api/runs','POST',{input:{url:'https://example.com'},useLiveCrawl:true,estCost:0.5});check('daily budget blocks cumulative excess',()=>assert.equal(r.status,429));
  // Results and the temporary database are retained for inspection.
  writeFileSync(path.join(dir,'audit-results.json'),JSON.stringify({checks,dbPath,pid:server.pid},null,2));
  console.log(JSON.stringify({checks,dbPath,pid:server.pid}));

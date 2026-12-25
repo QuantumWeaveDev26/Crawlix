@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const port = process.env.MONITORING_TEST_PORT || '5192';
 const directory = mkdtempSync(path.join(tmpdir(), 'crawlix-monitoring-'));
-const report = { at: new Date().toISOString(), paidApis: false, sampleFallback: false, checks: [], note: 'Change detection uses intentionally different windows of actual GitHub data. It does not claim a spontaneous upstream edit occurred during the test.' };
+const report = { at: new Date().toISOString(), paidApis: false, credentialsUsed: Boolean(process.env.CRAWLIX_GITHUB_TOKEN), sampleFallback: false, checks: [], note: 'Change detection uses intentionally different windows of actual GitHub data. It does not claim a spontaneous upstream edit occurred during the test.' };
 let child;
 async function start() {
   child = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: port, CRAWLIX_DB_PATH: path.join(directory, 'db.json'), SCHEDULER_ENABLED: '1' }, windowsHide: true, stdio: 'pipe' });

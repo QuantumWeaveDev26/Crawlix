@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ConsoleRun } from '../data/mockData';
+import type { ConsoleRun } from '../data/catalog';
 import type { DatasetRecord } from './ActorDrawer';
 
 export function IntegrationsView({ onRunLogged, onOpenDataset }: {

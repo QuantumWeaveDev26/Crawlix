@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Sparkles, ArrowRight, CheckCircle2, Loader2, Terminal } from 'lucide-react';
-import { ACTORS } from '../data/mockData';
-import type { Actor, RouteKey } from '../data/mockData';
+import { ACTORS } from '../data/catalog';
+import type { Actor, RouteKey } from '../data/catalog';
 
 interface AiCommandModalProps {
   open: boolean;
@@ -11,15 +11,16 @@ interface AiCommandModalProps {
 }
 
 const SUGGESTIONS = [
-  'Find 200 coffee roasters in Austin with emails & ratings',
-  'Scrape top TikTok videos about AI agents this week',
-  'Crawl docs.Crawlix.com into clean Markdown for RAG',
-  'Monitor Amazon wireless headphone prices & reviews'
+  'Find public OpenStreetMap coffee places in Austin',
+  'Read public TikTok profile metadata',
+  'Crawl a public website into Markdown',
+  'Extract public product information from a URL'
 ];
 
 export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, onSelectActor, onNavigate }) => {
+  const [finderError, setFinderError] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [stage, setStage] = useState<'idle' | 'planning' | 'ready'>('idle');
+  const [stage, setStage] = useState<'idle' | 'ready'>('idle');
   const [matchedActor, setMatchedActor] = useState<Actor>(ACTORS[1]);
 
   useEffect(() => {
@@ -34,10 +35,10 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
 
   const analyze = (text: string) => {
     const q = text.toLowerCase();
-    let pick = ACTORS[1];
+    let pick: Actor | null = null;
     if (q.includes('tiktok')) pick = ACTORS[0];
     else if (q.includes('instagram')) pick = ACTORS[2];
-    else if (q.includes('crawl') || q.includes('markdown') || q.includes('rag') || q.includes('docs')) pick = ACTORS[3];
+    else if (q.includes('website') || /^https?:\/\//.test(q) || q.includes('crawl') || q.includes('markdown') || q.includes('rag') || q.includes('docs')) pick = ACTORS[3];
     else if (q.includes('amazon') || q.includes('price') || q.includes('product')) pick = ACTORS[4];
     else if (q.includes('facebook')) pick = ACTORS[5];
     else if (q.includes('youtube')) pick = ACTORS[9];
@@ -46,11 +47,10 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
     else if (q.includes('email') || q.includes('lead') || q.includes('enrich')) pick = ACTORS[8];
 
     setPrompt(text);
-    setStage('planning');
-    setTimeout(() => {
-      setMatchedActor(pick);
-      setStage('ready');
-    }, 650);
+    if (!pick) { setFinderError('No matching source keyword found. Browse public sources or open Integrations for GitHub and Google Sheets.'); setStage('idle'); return; }
+    setFinderError('');
+    setMatchedActor(pick);
+    setStage('ready');
   };
 
   return (
@@ -72,7 +72,7 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
         className="modal-enter"
         role="dialog"
         aria-modal="true"
-        aria-label="Ask Crawlix AI"
+        aria-label="Find a public source"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(640px, 100%)',
@@ -95,7 +95,7 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
             onKeyDown={(e) => {
               if (e.key === 'Enter' && prompt.trim()) analyze(prompt);
             }}
-            placeholder="Ask Crawlix AI to find an Actor, build input, and estimate cost..."
+            placeholder="Find a public source to find an Actor, build input, and estimate cost..."
             style={{
               flex: 1,
               background: 'none',
@@ -110,11 +110,11 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
           </button>
         </div>
 
-        <div style={{ padding: 20 }}>
+        <div style={{ padding: 20 }}>{finderError && <p role="status" style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>{finderError}</p>}
           {stage === 'idle' && (
             <div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, fontWeight: 500 }}>
-                Try a prompt
+                Keyword-based source finder. No AI model or external account is used.
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {SUGGESTIONS.map((s) => (
@@ -143,18 +143,10 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
             </div>
           )}
 
-          {stage === 'planning' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '24px 8px', color: 'var(--text-secondary)', fontSize: 14 }}>
-              <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} color="#ff6b2b" />
-              Matching your request against the local Actor catalog...
-              <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-            </div>
-          )}
-
           {stage === 'ready' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#4ade80' }}>
-                <CheckCircle2 size={16} /> Suggested Actor & example input (review before running)
+                <CheckCircle2 size={16} /> Suggested source  -  review settings before running
               </div>
               <div className="card" style={{ padding: 16, background: '#111115' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 8 }}>
@@ -164,19 +156,17 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
                   </div>
                   <span className="badge badge-orange">{matchedActor.priceLabel}</span>
                 </div>
-                <pre className="mono" style={{ fontSize: 12, background: '#050507', padding: 12, borderRadius: 8, color: '#d4d4d8', overflowX: 'auto' }}>
-                  {JSON.stringify(matchedActor.sampleInput, null, 2)}
-                </pre>
+                <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7 }}>{matchedActor.description}</p>
               </div>
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                 <button
                   className="btn btn-outline btn-sm"
                   onClick={() => {
                     onClose();
-                    onNavigate('console', 'pipeline');
+                    onNavigate('console', 'providers');
                   }}
                 >
-                  <Terminal size={13} /> Open in Pipeline Builder
+                  <Terminal size={13} /> Browse public sources
                 </button>
                 <button
                   className="btn btn-white btn-sm"
