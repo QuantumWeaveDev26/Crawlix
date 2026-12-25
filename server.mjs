@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { deduplicateRows, compareRows, validateTask } from './monitoring.mjs';
 import { createFreeIntegrations, FREE_INTEGRATIONS } from './free-integrations.mjs';
 import { htmlMetadata } from './public-metadata.mjs';
 import { lookup } from 'node:dns/promises';
@@ -363,17 +364,66 @@ async function searchWebLive(query, maxResults = 8) {
 }
 
 const db = loadDb();
+db.tasks ||= []; db.alerts ||= []; db.comparisons ||= [];
+for (const task of db.tasks) if (task.running) { task.running = false; task.lastStatus = 'INTERRUPTED'; task.lastError = 'Server restarted during this task.'; }
+function alertTask(task, kind, message, extra = {}) {
+  const existing = db.alerts.find((a) => a.taskId === task.id && a.kind === kind && a.message === message && !a.acknowledged && kind !== 'change');
+  if (existing) { existing.occurrences++; existing.lastSeenAt = new Date().toISOString(); return; }
+  db.alerts.unshift({ id: `alert_${crypto.randomBytes(6).toString('hex')}`, taskId: task.id, taskName: task.name, kind, message, acknowledged: false, occurrences: 1, createdAt: new Date().toISOString(), ...extra });
+  db.alerts = db.alerts.slice(0, 500);
+}
+function monitorDataset(run, dataset, context) {
+  const task = db.tasks.find((t) => t.id === context.taskId);
+  if (!task) return;
+  const rawCount = dataset.items.length;
+  const unique = deduplicateRows(dataset.items, task.keyFields);
+  if (task.deduplicate) dataset.items = unique.items;
+  run.items = dataset.items.length;
+  dataset.taskId = task.id; run.taskId = task.id;
+  if (task.deduplicate && unique.duplicateCount) run.logs.push(`[INFO] Removed ${unique.duplicateCount} duplicate identities; saved ${run.items} records.`);
+  dataset.deduplication = { rawCount, duplicateCount: unique.duplicateCount, removedCount: task.deduplicate ? unique.duplicateCount : 0, keyFields: task.keyFields, keep: 'first' };
+  if (!task.monitoring) return;
+  if (dataset.items.length < task.minimumItems) {
+    dataset.monitoring = { state: 'below-minimum', minimumItems: task.minimumItems, baselinePreserved: true };
+    alertTask(task, 'quality', `Only ${dataset.items.length} records; minimum is ${task.minimumItems}. Baseline preserved.`, { runId: run.id, datasetId: dataset.id });
+    return;
+  }
+  const before = db.datasets[task.baselineDatasetId];
+  const delta = before ? compareRows(before.items, dataset.items, task) : { addedCount: 0, updatedCount: 0, removedCount: 0, changed: false, added: [], updated: [], removed: [], detailLimit: 100 };
+  const comparison = { id: `cmp_${crypto.randomBytes(6).toString('hex')}`, taskId: task.id, taskName: task.name, runId: run.id, beforeDatasetId: before?.id || null, afterDatasetId: dataset.id, state: before ? (delta.changed ? 'changed' : 'unchanged') : task.baselineDatasetId ? 'baseline-reset' : 'baseline', createdAt: new Date().toISOString(), ...delta };
+  dataset.monitoring = { comparisonId: comparison.id, state: comparison.state, addedCount: delta.addedCount, updatedCount: delta.updatedCount, removedCount: delta.removedCount };
+  db.comparisons.unshift(comparison); db.comparisons = db.comparisons.slice(0, 100);
+  if (!before && task.baselineDatasetId) alertTask(task, 'quality', 'Previous baseline dataset unavailable; a new baseline was established without reporting changes.', { runId: run.id, datasetId: dataset.id });
+  task.baselineDatasetId = dataset.id;
+  if (delta.changed) alertTask(task, 'change', `${delta.addedCount} added, ${delta.updatedCount} updated, ${delta.removedCount} removed`, { runId: run.id, datasetId: dataset.id, comparisonId: comparison.id });
+}
+async function runSavedTask(task, context = {}) {
+  if (task.running) throw providerError('This task is already running.', 409);
+  task.running = true; task.lastStatus = 'RUNNING'; task.lastError = null; saveDb(db);
+  try {
+    const provider = integrationProviderForActor(task.actorId);
+    const jobContext = { ...context, taskId: task.id, name: task.name };
+    const result = provider ? await importPublicData(provider, structuredClone(task.input), jobContext)
+      : await executeRun({ actorId: task.actorId, actorName: task.name, input: structuredClone(task.input), useLiveCrawl: true }, jobContext);
+    task.lastStatus = 'SUCCEEDED'; task.lastRunId = result.run.id; task.lastDatasetId = result.dataset.id;
+    return result;
+  } catch (error) {
+    task.lastStatus = 'FAILED'; task.lastError = error.message; task.lastRunId = error.run?.id || null; task.lastDatasetId = null;
+    alertTask(task, 'failure', error.message, { runId: task.lastRunId }); throw error;
+  } finally { task.running = false; task.lastRunAt = new Date().toISOString(); saveDb(db); }
+}
 const pendingSpend = new Map();
 const freeIntegrations = createFreeIntegrations();
 async function importPublicData(provider, input, context = {}) {
   const started = Date.now();
-  const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId: `integration-${provider}`, actorName: context.name || `${provider} public import`, actorSlug: `integrations/${provider}`, status: 'RUNNING', mode: 'live-public', trigger: context.scheduleId ? 'schedule' : 'integration', scheduleId: context.scheduleId || null, startedAt: new Date().toISOString(), createdAt: new Date().toISOString(), items: 0, cost: '$0.00', duration: '0s', logs: [`[INFO] Reading ${provider} public data`] };
+  const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId: `integration-${provider}`, actorName: context.name || `${provider} public import`, actorSlug: `integrations/${provider}`, status: 'RUNNING', mode: 'live-public', trigger: context.scheduleId ? 'schedule' : context.taskId ? 'task' : 'integration', scheduleId: context.scheduleId || null, startedAt: new Date().toISOString(), createdAt: new Date().toISOString(), items: 0, cost: '$0.00', duration: '0s', logs: [`[INFO] Reading ${provider} public data`] };
   db.runs.unshift(run); db.runs = db.runs.slice(0, 50); saveDb(db);
   try {
     const result = await freeIntegrations.execute(provider, input);
     const dataset = { id: `ds_${crypto.randomBytes(4).toString('hex')}`, name: result.name, actorSlug: run.actorSlug, provider, updatedAt: new Date().toISOString(), items: result.items, provenance: result.provenance, ...(result.columns ? { columns: result.columns, truncated: result.truncated } : {}) };
     Object.assign(run, { status: 'SUCCEEDED', datasetId: dataset.id, provider: result.provenance.source, items: result.items.length, completedAt: dataset.updatedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
     run.logs.push(`[SUCCESS] Saved ${run.items} public records from ${result.provenance.sourceUrl}`);
+    monitorDataset(run, dataset, context);
     db.datasets[dataset.id] = dataset; saveDb(db); await dispatchWebhooks(run, dataset.id);
     return { run, dataset };
   } catch (error) {
@@ -413,7 +463,7 @@ async function executeRun(body, context = {}) {
   const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId,
     actorName: body.actorName || actorId, actorSlug: body.actorSlug || `crawlix/${actorId}`,
     status: 'RUNNING', mode: body.useLiveCrawl === false ? 'sandbox' : 'live-public',
-    trigger: context.scheduleId ? 'schedule' : 'manual', scheduleId: context.scheduleId || null,
+    trigger: context.scheduleId ? 'schedule' : context.taskId ? 'task' : 'manual', scheduleId: context.scheduleId || null,
     createdAt: new Date().toISOString(), startedAt: new Date().toISOString(), duration: '0s',
     items: 0, cost: `$${estCost.toFixed(2)}`, cu: 0.01, ram: 'Local', logs: [`[INFO] Starting ${actorId}`] };
   db.runs.unshift(run);
@@ -429,6 +479,7 @@ async function executeRun(body, context = {}) {
     Object.assign(run, { status: 'SUCCEEDED', datasetId, provider: result.provider, mode: result.mode, items: result.items.length, completedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
     run.logs.push(...result.warnings.map((warning) => `[WARN] ${warning}`), `[SUCCESS] Saved ${result.items.length} real ${run.mode === 'sandbox' ? 'sample' : 'public-source'} records`);
     const dataset = { id: datasetId, name: `${run.actorName} (${run.id})`, actorSlug: run.actorSlug, provider: result.provider, updatedAt: completedAt, items: result.items };
+    monitorDataset(run, dataset, context);
     db.datasets[datasetId] = dataset;
     db.usage = { date: usageDate, estimatedUsd: (db.usage?.date === usageDate ? Number(db.usage.estimatedUsd || 0) : 0) + estCost };
     saveDb(db);
@@ -454,10 +505,15 @@ for (const schedule of db.schedules) {
 for (const run of db.runs) if (run.status === 'RUNNING') { run.status = 'FAILED'; run.error = 'Server restarted before completion'; run.logs.push('[ERROR] Server restarted before completion'); }
 saveDb(db);
 const integrationProviderForActor = (actorId) => FREE_INTEGRATIONS.find((row) => `integration-${row.id}` === actorId)?.id;
-const isScheduleTarget = (actorId) => PUBLIC_PROVIDERS.some((row) => row.id === actorId) || Boolean(integrationProviderForActor(actorId));
+const isScheduleTarget = (actorId) => PUBLIC_PROVIDERS.some((row) => row.id === actorId) || Boolean(integrationProviderForActor(actorId)) || db.tasks.some((task) => actorId === `task:${task.id}`);
 const scheduler = createScheduler({ getSchedules: () => db.schedules,
   persist: () => saveDb(db),
   execute: (schedule) => {
+    if (schedule.actorId.startsWith('task:')) {
+      const task = db.tasks.find((t) => schedule.actorId === `task:${t.id}`);
+      if (!task) throw providerError('Saved task not found.', 404);
+      return runSavedTask(task, { scheduleId: schedule.id });
+    }
     const provider = integrationProviderForActor(schedule.actorId);
     return provider ? importPublicData(provider, schedule.input, { scheduleId: schedule.id, name: schedule.name })
       : executeRun({ actorId: schedule.actorId, actorName: schedule.name, actorSlug: schedule.actor, input: schedule.input, useLiveCrawl: true, estCost: 0 }, { scheduleId: schedule.id });
@@ -716,6 +772,63 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Automatic local scheduling (server must remain running).
+    if (pathname === '/api/tasks' && method === 'GET') return sendJson(res, 200, db.tasks);
+    if (pathname === '/api/tasks' && method === 'POST') {
+      const values = validateTask(await readBody(req));
+      if (!isScheduleTarget(values.actorId) || values.actorId.startsWith('task:')) throw providerError('Choose a public Actor or integration.', 400);
+      const task = { ...values, id: `task_${crypto.randomBytes(6).toString('hex')}`, createdAt: new Date().toISOString(), running: false, lastStatus: 'Not run yet' };
+      db.tasks.unshift(task); saveDb(db); return sendJson(res, 201, task);
+    }
+    if (/^\/api\/tasks\/[^/]+\/baseline$/.test(pathname) && method === 'POST') {
+      const task = db.tasks.find((t) => t.id === pathname.split('/')[3]);
+      if (!task) throw providerError('Saved task not found.', 404);
+      if (task.running) throw providerError('Wait for the task before changing its baseline.', 409);
+      const body = await readBody(req); const dataset = db.datasets[body.datasetId];
+      if (!dataset) throw providerError('Baseline dataset not found.', 404);
+      if (dataset.items.length < task.minimumItems) throw providerError('Baseline does not meet the task minimum record count.', 400);
+      deduplicateRows(dataset.items, task.keyFields);
+      task.baselineDatasetId = dataset.id; saveDb(db); return sendJson(res, 200, task);
+    }
+    if (/^\/api\/tasks\/[^/]+\/run$/.test(pathname) && method === 'POST') {
+      const task = db.tasks.find((t) => t.id === pathname.split('/')[3]);
+      if (!task) throw providerError('Saved task not found.', 404);
+      return sendJson(res, 200, await runSavedTask(task));
+    }
+    if (/^\/api\/tasks\/[^/]+$/.test(pathname) && method === 'PATCH') {
+      const task = db.tasks.find((t) => t.id === pathname.split('/')[3]);
+      if (!task) throw providerError('Saved task not found.', 404);
+      if (task.running) throw providerError('Wait for this task to finish before editing.', 409);
+      const body = await readBody(req);
+      const values = validateTask({ ...task, ...body });
+      if (!isScheduleTarget(values.actorId) || values.actorId.startsWith('task:')) throw providerError('Choose a public Actor or integration.', 400);
+      const reset = ['actorId', 'input', 'keyFields', 'watchFields'].some((key) => JSON.stringify(task[key]) !== JSON.stringify(values[key]));
+      Object.assign(task, values); if (reset) task.baselineDatasetId = null;
+      saveDb(db); return sendJson(res, 200, task);
+    }
+    if (/^\/api\/tasks\/[^/]+$/.test(pathname) && method === 'DELETE') {
+      const id = pathname.split('/')[3]; const task = db.tasks.find((t) => t.id === id);
+      if (!task) throw providerError('Saved task not found.', 404);
+      if (task.running || db.schedules.some((s) => s.actorId === `task:${id}`)) throw providerError('Remove linked schedules and wait for the task before deleting.', 409);
+      db.tasks = db.tasks.filter((t) => t.id !== id); saveDb(db); return sendJson(res, 200, { deleted: id });
+    }
+    if (pathname === '/api/alerts' && method === 'GET') return sendJson(res, 200, db.alerts);
+    if (/^\/api\/alerts\/[^/]+$/.test(pathname) && method === 'PATCH') {
+      const alert = db.alerts.find((a) => a.id === pathname.split('/')[3]);
+      if (!alert) throw providerError('Alert not found.', 404);
+      const body = await readBody(req); if (typeof body.acknowledged !== 'boolean') throw providerError('acknowledged must be true or false.', 400);
+      alert.acknowledged = body.acknowledged; saveDb(db); return sendJson(res, 200, alert);
+    }
+    if (pathname === '/api/comparisons' && method === 'GET') return sendJson(res, 200, db.comparisons);
+    if (/^\/api\/datasets\/[^/]+\/deduplicate$/.test(pathname) && method === 'POST') {
+      const source = db.datasets[pathname.split('/')[3]]; if (!source) throw providerError('Dataset not found.', 404);
+      const body = await readBody(req); const keyFields = body.keyFields || [];
+      if (!Array.isArray(keyFields) || keyFields.some((key) => typeof key !== 'string' || !key)) throw providerError('keyFields must contain field names.', 400);
+      const result = deduplicateRows(source.items, keyFields);
+      const dataset = { ...structuredClone(source), id: `ds_${crypto.randomBytes(6).toString('hex')}`, name: `${source.name} (deduplicated)`, items: result.items, updatedAt: new Date().toISOString(), derivedFrom: source.id, deduplication: { removedCount: result.duplicateCount, keyFields } };
+      delete dataset.monitoring; db.datasets[dataset.id] = dataset; saveDb(db);
+      return sendJson(res, 201, { dataset, removedCount: result.duplicateCount });
+    }
+
     if (pathname === '/api/integrations' && method === 'GET') return sendJson(res, 200, { integrations: FREE_INTEGRATIONS });
     if (pathname === '/api/integrations/import' && method === 'POST') { const body = await readBody(req); return sendJson(res, 201, await importPublicData(body.provider, body.input)); }
 

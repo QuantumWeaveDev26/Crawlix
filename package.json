@@ -10,12 +10,13 @@
     "start": "node server.mjs",
     "preview": "vite preview",
     "test:smoke": "node tests/local-smoke.mjs",
-    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs tests/free-integrations.test.mjs",
+    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs tests/free-integrations.test.mjs tests/monitoring.test.mjs",
     "test:live": "node tests/live-public.mjs",
     "test:social:live": "node tests/social-public-live.mjs",
     "test:integrations": "node tests/integration-audit.mjs",
     "test:free:live": "node tests/free-integrations-live.mjs",
-    "test:scheduled:imports": "node tests/scheduled-imports-live.mjs"
+    "test:scheduled:imports": "node tests/scheduled-imports-live.mjs",
+    "test:monitoring:live": "node tests/monitoring-live.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

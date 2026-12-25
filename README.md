@@ -70,7 +70,7 @@ The explicit `useLiveCrawl:false` API path remains only for backward compatibili
 ## Tests and verification
 
 - `npm run build`: TypeScript and production Vite build.
-- `npm run test:unit`: 29 scheduler/adapter tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
+- `npm run test:unit`: 34 scheduler/adapter/monitoring tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
 - `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
 - `npm run test:integrations`: 17 checks for production pages/bundles, error routes, nested database creation, MCP provider discovery, webhook payload/status/failure handling through a controlled local HTTP receiver, and explicit unsupported-integration errors. No third-party notification is sent.
 - `npm run test:smoke`: 56 isolated API regression checks on port 5185.
@@ -94,7 +94,7 @@ TikTok, Instagram and YouTube channel schedules were created in the UI and compl
 
 The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. GitHub public data and public Google Sheets imports are available in Free Integrations. Remote OAuth, account-based Slack/Zapier/n8n destinations, private Google data and GitHub writes still require account setup. Generated tokens do not provide multi-user workspace isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
 
-The latest local audit passed the build, 29 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; an actual MCP SDK client now also passes discovery, import and saved-dataset lookup. Branded third-party client apps were not tested. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
+The latest local audit passed the build, 34 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; an actual MCP SDK client now also passes discovery, import and saved-dataset lookup. Branded third-party client apps were not tested. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
 
 The published [verification report](VERIFICATION.md) records the completed audit, fixes, reproduction commands and integration limits.
 
@@ -137,3 +137,13 @@ API examples (choose a suitable cron for your public-source rate limits):
 Send either payload to `POST /api/schedules`. Completed runs record `trigger: schedule` and their schedule ID; datasets retain source provenance. Successful cards open the exact dataset in Storage for CSV/JSON downloads. Failed runs do not point to the previous successful dataset. The verification schedules are paused.
 
 `npm run test:scheduled:imports` creates isolated schedules for both real public sources, waits for automatic execution, checks failure/recovery and restart persistence, and writes `outputs/scheduled-imports-verification.json`. Browser verification separately confirmed both automatic runs, Open in Storage and four downloaded files matching the saved data.
+
+## Saved tasks, change monitoring and alerts
+
+Open `#/console?tab=monitoring` for reusable public-data tasks, monitoring rules, run comparisons and in-app alerts. [MONITORING.md](MONITORING.md) explains the workflow, identity choices, alert behavior and API. This adds selected Apify-style task/storage/monitoring workflows to the local app; it is not a complete clone of the Apify platform.
+
+Tasks support all current public Actors plus GitHub and Google Sheets imports. Save source/input once, choose identity and watch fields, then run manually or create a paused hourly schedule. Enable a suitable cron in Schedules & Hooks. Successful runs can deduplicate records, compare against a saved baseline, and raise change or quality alerts. Failed runs raise coalesced failure alerts. All alerts stay in the local workspace; no email, Slack message or paid service is activated.
+
+Storage now supports row search, filtered CSV/JSON exports, and an original-preserving deduplicated copy. Collection timing fields are ignored during monitoring to prevent timestamp-only alerts. Comparison history retains 100 entries and alerts retain 500. Full local verification details are in `outputs/monitoring-verification.json` (excluded from Git).
+
+Run `npm run test:monitoring:live` for actual public GitHub/Sheets monitoring, automatic execution, duplicate removal, quality/failure alerts and restart persistence checks. The explicit GitHub change test compares intentionally different result windows of real records, rather than claiming a spontaneous upstream edit occurred during the test.

@@ -206,6 +206,7 @@ export function App() {
             onDeleteRun={handleDeleteRun}
             onKvChange={setKvStore}
             onTokensChange={setTokens}
+            onDatasetSaved={(dataset) => setDatasets((prev) => [dataset, ...prev.filter((d) => d.id !== dataset.id)])}
             onSchedulesChange={setSchedules}
             onDailyCapChange={handleDailyCapChange}
             onTriggerRun={handleTriggerRun}

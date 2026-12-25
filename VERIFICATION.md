@@ -7,7 +7,7 @@ Verified on December 25, 2026. Scope: the local application and production build
 | Check | Result |
 | --- | --- |
 | TypeScript and production build | Passed |
-| Scheduler/provider/integration unit tests | 29 passed |
+| Scheduler/provider/integration/monitoring unit tests | 34 passed |
 | Isolated API regression checks | 56 passed |
 | Production pages, bundles and integration checks | 17 passed |
 | Real public-provider cases with persisted dataset equality | 13 passed |
@@ -85,3 +85,16 @@ This follow-up verifies free public reads and a real SDK client. It does not cla
 - Open in Storage selected each exact scheduled dataset. All four downloaded CSV/JSON files matched every persisted field, including multiline commit messages. No browser console errors observed on the completed storage/export check.
 - Production build, 29 unit tests, 56 API checks, 17 controlled integration checks and the new scheduled-import live test passed.
 - Reproduce with `npm run test:scheduled:imports`. Detailed local evidence: outputs/scheduled-imports-verification.json. Public sources remain subject to availability and rate limits; no credentials, paid API or sample fallback were used.
+
+## Monitoring and saved-task release
+
+- Added reusable saved tasks, identity/watch fields, automatic task scheduling, baseline selection, record deduplication, run comparisons, in-app change/quality/failure alerts and persistent acknowledgement.
+- Added dataset row filtering, filtered CSV/JSON exports and original-preserving deduplicated copies. Task outputs expose raw/removed/saved counts.
+- 34 unit tests, 56 API regression checks, 17 controlled integration checks and the production build pass. The real scheduled-import regression also passed after this change.
+- Twelve live monitoring checks passed, including: scheduled GitHub comparison; unchanged results without timestamp noise; overlap protection; real Sheets deduplication; preserved original dataset; low-count baseline protection; coalesced actual DNS failure alerts; restart persistence.
+- GitHub change verification intentionally compared one-record and three-record windows of actual repository data. It detected two added observed records; it does not claim the repository spontaneously changed during testing.
+- The public Google sample sheet returned 30 rows. Class Level was deliberately selected as identity, producing four first-record representatives and removing 26 repeated identities. These are not claims that the 26 students were identical.
+- Browser verified task creation/editing, baseline selection, automatic task execution, comparison details, alert acknowledgement/reload persistence, quality thresholds, dataset copying and Open in Storage. All six full/filtered/deduplicated CSV/JSON downloads matched stored real data or the selected filter. The test schedule is paused and normal quality thresholds restored.
+- No browser console errors observed on the completed checks. Final browser recovery showed 30 input / 26 removed / 4 saved and monitoring unchanged. Alerts were local only; no external notifications, paid APIs or account permission changes were used.
+- Updated build was tested on a separate local preview at port 5193. No remote deployment was performed.
+- Reproduce: `npm run test:monitoring:live`; detailed ignored local report: outputs/monitoring-verification.json. Usage, semantics and limits: [MONITORING.md](MONITORING.md).

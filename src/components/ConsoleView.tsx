@@ -4,6 +4,7 @@ import {
   Copy, Check, ArrowRight, CheckCircle2, Coins, RefreshCw, Plus, Trash2
 } from 'lucide-react';
 import { SchedulesView } from './SchedulesView';
+import { MonitoringView } from './MonitoringView';
 import { IntegrationsView } from './IntegrationsView';
 import { ProvidersView } from './ProvidersView';
 import { ACTORS } from '../data/mockData';
@@ -51,9 +52,10 @@ interface ConsoleViewProps {
   onDailyCapChange: (cap: number) => void;
   onTriggerRun: (actor: Actor) => Promise<void>;
   onRunLogged?: (run: ConsoleRun, dataset?: DatasetRecord) => void;
+  onDatasetSaved: (dataset: DatasetRecord) => void;
 }
 
-type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations';
+type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations' | 'monitoring';
 
 function formatDatasetValue(value: unknown): string {
   if (value == null) return '';
@@ -62,7 +64,7 @@ function formatDatasetValue(value: unknown): string {
 
 export const ConsoleView: React.FC<ConsoleViewProps> = ({
   runs, datasets, kvStore, tokens, schedules, dailyCap, apiOnline,
-  onRunActor, onDeleteRun, onKvChange, onTokensChange, onSchedulesChange, onDailyCapChange, onTriggerRun, onRunLogged
+  onRunActor, onDeleteRun, onKvChange, onTokensChange, onSchedulesChange, onDailyCapChange, onTriggerRun, onRunLogged, onDatasetSaved
 }) => {
   const [actionMessage, setActionMessage] = useState('');
   const performAction = async (action: () => Promise<void>) => {
@@ -79,14 +81,17 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   };
   const readTab = (): ConsoleTab => {
     const value = new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') as ConsoleTab;
-    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations'].includes(value) ? value : 'runs';
+    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations', 'monitoring'].includes(value) ? value : 'runs';
   };
   const [tab, setTabState] = useState<ConsoleTab>(readTab);
   const setTab = (value: ConsoleTab) => {
+    setActionMessage('');
     setTabState(value);
     window.history.replaceState(null, '', `#/console?tab=${value}`);
   };
   useEffect(() => { const sync = () => setTabState(readTab()); window.addEventListener('hashchange', sync); return () => window.removeEventListener('hashchange', sync); }, []);
+  const [storageQuery, setStorageQuery] = useState('');
+  const [dedupeFields, setDedupeFields] = useState('');
   const [selectedRunId, setSelectedRunId] = useState('');
   const [storageSub, setStorageSub] = useState<'datasets' | 'kv' | 'queue'>('datasets');
   const [queueUrls, setQueueUrls] = useState<{ id: string; url: string; status: string; depth: number }[]>([]);
@@ -149,6 +154,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   const activeRun = runs.find((run) => run.id === selectedRunId) || runs[0];
   const activeDataset = datasets.find((d) => d.id === selectedDsId) || datasets[0];
 
+  const filteredDataset = activeDataset ? { ...activeDataset, items: activeDataset.items.filter((row) => JSON.stringify(row).toLowerCase().includes(storageQuery.toLowerCase())) } : undefined;
+  useEffect(() => { setStorageQuery(''); setDedupeFields(''); }, [selectedDsId]);
+
   const runPipeline = async () => {
     setWorkflowError('');
     const rawUrl = workflowUrl.trim();
@@ -208,7 +216,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   };
 
   const exportCsv = () => {
-    if (activeDataset) downloadDataset(activeDataset, 'csv');
+    if (filteredDataset) downloadDataset(filteredDataset, 'csv');
   };
 
   const saveKv = async () =>  performAction(async () => {
@@ -290,6 +298,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     { key: 'pipeline', label: 'Pipeline Builder', icon: <GitBranch size={16} />, badge: '2.0' },
     { key: 'storage', label: 'Storage Explorer', icon: <Database size={16} /> },
     { key: 'mcp', label: 'AI & MCP Hub', icon: <Zap size={16} />, badge: 'x402' },
+    { key: 'monitoring', label: 'Tasks & Alerts', icon: <Activity size={16} /> },
     { key: 'integrations', label: 'Free Integrations', icon: <GitBranch size={16} /> },
     { key: 'providers', label: 'Live Public Sources', icon: <Zap size={16} /> },
     { key: 'proxies', label: 'Proxy & Unblocker', icon: <Shield size={16} /> },
@@ -616,23 +625,34 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                     {datasets.map((d) => <option key={d.id} value={d.id}>{d.name} ({d.items.length} items)</option>)}
                   </select>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn btn-outline btn-sm" disabled={!activeDataset?.items.length} onClick={exportCsv}><Download size={14} /> Export CSV</button>
-                    <button className="btn btn-outline btn-sm" disabled={!activeDataset?.items.length} onClick={() => activeDataset && downloadDataset(activeDataset, 'json')}><Download size={14} /> Export JSON</button>
+                    <button className="btn btn-outline btn-sm" disabled={!filteredDataset?.items.length} onClick={exportCsv}><Download size={14} /> Export CSV</button>
+                    <button className="btn btn-outline btn-sm" disabled={!filteredDataset?.items.length} onClick={() => filteredDataset && downloadDataset(filteredDataset, 'json')}><Download size={14} /> Export JSON</button>
                   </div>
                 </div>
-                {activeDataset && activeDataset.items.length > 0 && (
+                {activeDataset?.deduplication && <p style={{ fontSize: 12, marginBottom: 10 }}>Deduplication: {activeDataset.deduplication.rawCount ?? activeDataset.items.length + activeDataset.deduplication.removedCount} input records; {activeDataset.deduplication.removedCount} duplicates removed; {activeDataset.items.length} saved.</p>}
+                {activeDataset?.monitoring && <p style={{ fontSize: 12, marginBottom: 10 }}>Monitoring: {activeDataset.monitoring.state}.</p>}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                  <label style={{ flex: '1 1 220px' }}>Filter dataset rows<input className="input" style={{ width: '100%' }} value={storageQuery} onChange={(e) => setStorageQuery(e.target.value)} placeholder="Search saved values" /></label>
+                  <label style={{ flex: '1 1 220px' }}>Deduplication identity fields<input className="input" style={{ width: '100%' }} value={dedupeFields} onChange={(e) => setDedupeFields(e.target.value)} placeholder="Blank for automatic identity" /></label>
+                  <button className="btn btn-outline btn-sm" disabled={!activeDataset?.items.length} onClick={() => void performAction(async () => {
+                    const response = await apiRequest(`/api/datasets/${activeDataset!.id}/deduplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyFields: dedupeFields.split(',').map((v) => v.trim()).filter(Boolean) }) });
+                    const data = await response.json(); onDatasetSaved(data.dataset); setSelectedDsId(data.dataset.id); setStorageQuery(''); setActionMessage(`Created a deduplicated copy; removed ${data.removedCount} duplicate records. Original retained.`);
+                  })}>Create deduplicated copy</button>
+                </div>
+                <p style={{ fontSize: 12, marginBottom: 12 }}>{filteredDataset?.items.length || 0} of {activeDataset?.items.length || 0} rows shown. CSV/JSON export uses the filtered rows. Deduplication processes the full dataset and keeps the first record per identity.</p>
+                {filteredDataset && filteredDataset.items.length > 0 && (
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                     <thead>
                       <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)' }}>
-                        {Object.keys(activeDataset.items[0]).map((col) => (
+                        {Array.from(new Set(filteredDataset.items.flatMap((row) => Object.keys(row)))).map((col) => (
                           <th key={col} style={{ padding: '8px 10px' }}>{col}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody className="tabular">
-                      {activeDataset.items.map((r, i) => (
+                      {filteredDataset.items.map((r, i) => (
                         <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
-                          {Object.keys(activeDataset.items[0]).map((col) => (
+                          {Array.from(new Set(filteredDataset.items.flatMap((row) => Object.keys(row)))).map((col) => (
                             <td key={col} style={{ padding: '10px', maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatDatasetValue(r[col])}</td>
                           ))}
                         </tr>
@@ -831,6 +851,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           </div>
         )}
 
+        {tab === 'monitoring' && <MonitoringView datasets={datasets} onRunLogged={onRunLogged} onOpenDataset={(id) => { if (!datasets.some((d) => d.id === id)) { setActionMessage('Dataset unavailable; it may have been deleted.'); return; } setSelectedDsId(id); setStorageSub('datasets'); setTab('storage'); }} onSchedules={() => setTab('schedules')} />}
         {tab === 'integrations' && <IntegrationsView onRunLogged={onRunLogged} onOpenDataset={(id) => { setSelectedDsId(id); setStorageSub('datasets'); setTab('storage'); }} />}
         {tab === 'providers' && <ProvidersView onRun={onRunActor} />}
         {tab === 'schedules' && (

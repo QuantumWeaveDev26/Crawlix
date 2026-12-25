@@ -8,6 +8,8 @@ export interface DatasetRecord {
   actorSlug: string;
   updatedAt: string;
   items: Record<string, unknown>[];
+  deduplication?: { rawCount?: number; removedCount: number; duplicateCount?: number; keyFields: string[] };
+  monitoring?: { state: string; addedCount?: number; updatedCount?: number; removedCount?: number };
 }
 
 interface ActorDrawerProps {
