@@ -1,0 +1,829 @@
+import http from 'node:http';
+import { htmlMetadata } from './public-metadata.mjs';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { createScheduler, validateSchedule, nextOccurrence } from './scheduler.mjs';
+import { createPublicProviders, PUBLIC_PROVIDERS, providerError, publishedContacts } from './public-providers.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import {
+  hashPassword,
+  verifyPassword,
+  createSessionToken,
+  PLAN_CATALOG,
+  validateX402Header,
+  getRunnerCapabilities,
+  resolveProxyConfig
+} from './auth-billing-runner.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+if (fs.existsSync(path.join(__dirname, '.env'))) process.loadEnvFile(path.join(__dirname, '.env'));
+const DATA_DIR = path.join(__dirname, 'data');
+const DIST_DIR = path.join(__dirname, 'dist');
+const DB_PATH = process.env.CRAWLIX_DB_PATH || path.join(DATA_DIR, 'db.json');
+const PORT = Number(process.env.PORT || process.env.API_PORT || 5174);
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2'
+};
+
+const DEFAULT_DB = {
+  settings: {
+    dailyCapUsd: 25,
+    user: { name: 'Workspace Admin', email: 'founder@Crawlix2.local', plan: 'Scale', creditsUsd: 184.2 }
+  },
+  tokens: [
+    { id: 'tok_default', label: 'Default MCP & CLI Token', value: 'Crawlix_api_2x9KpLm4QvR8nT_live', createdAt: new Date().toISOString() }
+  ],
+  runs: [],
+  datasets: {},
+  kvStore: {
+    INPUT_DEFAULT: JSON.stringify({ maxCrawlPages: 10, outputFormats: ['markdown'] }, null, 2),
+    WEBHOOK_TARGET: 'https://hooks.slack.com/services/T000/B000/DEMO'
+  },
+  schedules: [
+    { id: 'sch_1', name: 'Austin Coffee Leads (Weekly)', cron: '0 8 * * 1', actorId: 'google-maps-scraper', actor: 'compass/crawler-google-places', enabled: true, lastRun: null },
+    { id: 'sch_2', name: 'Example.com RAG Refresh (Daily)', cron: '0 2 * * *', actorId: 'website-content-crawler', actor: 'crawlix/website-content-crawler', enabled: true, lastRun: null },
+    { id: 'sch_3', name: 'Amazon Price Watch (Hourly)', cron: '0 * * * *', actorId: 'ecommerce-scraping-tool', actor: 'crawlix/e-commerce-scraping-tool', enabled: false, lastRun: null }
+  ]
+};
+
+function loadDb() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DB_PATH)) {
+    fs.writeFileSync(DB_PATH, JSON.stringify(DEFAULT_DB, null, 2));
+    return structuredClone(DEFAULT_DB);
+  }
+  try {
+    return JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+  } catch (error) {
+    throw new Error(`Cannot load database ${DB_PATH}. Restore a valid backup before starting: ${error.message}`);
+  }
+}
+
+function saveDb(db) {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  const temporary = `${DB_PATH}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  fs.writeFileSync(temporary, JSON.stringify(db, null, 2));
+  fs.renameSync(temporary, DB_PATH);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', (chunk) => {
+      data += chunk;
+      if (data.length > 5_000_000) reject(new Error('Body too large'));
+    });
+    req.on('end', () => {
+      if (!data) return resolve({});
+      try {
+        resolve(JSON.parse(data));
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function htmlToMarkdown(html, baseUrl) {
+  const metadata = htmlMetadata(html, baseUrl);
+  const title = metadata.title;
+  const description = metadata.description;
+  const langMatch = html.match(/<html[^>]*lang=["']([^"']+)["']/i);
+
+  const headings = [];
+  const hRe = /<(h[1-3])[^>]*>([\s\S]*?)<\/\1>/gi;
+  let hm;
+  while ((hm = hRe.exec(html)) && headings.length < 25) {
+    const cleanH = hm[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    if (cleanH) headings.push(cleanH);
+  }
+
+  const cleaned = html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, '')
+    .replace(/<(h[1-3])[^>]*>([\s\S]*?)<\/\1>/gi, '\n## $2\n')
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
+    .replace(/<\/?(p|div|section|article|br|tr)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  const links = [];
+  const linkRe = /<a\b[^>]*\bhref=["']([^"'#]+)["']/gi;
+  let m;
+  while ((m = linkRe.exec(html)) && links.length < 50) {
+    try {
+      const resolved = new URL(m[1], baseUrl).href;
+      if ((resolved.startsWith('http://') || resolved.startsWith('https://')) && !links.includes(resolved)) {
+        links.push(resolved);
+      }
+    } catch {
+      // ignore invalid href
+    }
+  }
+
+  return {
+    title: title || '(untitled page)',
+    description,
+    languageCode: langMatch ? langMatch[1].trim() : null,
+    canonicalUrl: metadata.canonicalUrl,
+    openGraph: metadata.openGraph,
+    headings,
+    markdown: cleaned.slice(0, 12000),
+    text: cleaned.replace(/^##\s+/gm, '').replace(/^-\s+/gm, '').slice(0, 12000),
+    wordCount: cleaned ? cleaned.split(/\s+/).length : 0,
+    linksFound: links.length,
+    links: links.slice(0, 25)
+  };
+}
+
+function normalizeWebsiteUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const candidate = /^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`;
+  try { return new URL(candidate).href; } catch { return ''; }
+}
+
+function isAllowedPublicUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host.startsWith('[') || /^(0|127)\./.test(host) || host.endsWith('.local')) return false;
+    if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function loadPublicHtml(target) {
+  let url = target;
+  for (let redirects = 0; redirects < 6; redirects++) {
+    if (!isAllowedPublicUrl(url) || /\.(mp3|m4a|wav|ogg|flac|mp4|webm)(?:[?#]|$)/i.test(url)) throw providerError('Use a public HTML page URL.', 400);
+    const hostname = new URL(url).hostname;
+    const addresses = isIP(hostname) ? [{ address: hostname }] : await lookup(hostname, { all: true });
+    if (addresses.some(({ address }) => /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|::ffff:|f[cd]|fe80:)/i.test(address))) throw providerError('Private network addresses are not public website sources.', 400);
+    const response = await fetch(url, { headers: { 'User-Agent': 'Crawlix-PublicData/3.0', Accept: 'text/html,application/xhtml+xml,text/plain;q=0.8' }, signal: AbortSignal.timeout(15000), redirect: 'manual' });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location'); await response.body?.cancel();
+      if (!location) throw providerError('Redirect did not provide a location.', 502);
+      url = new URL(location, url).href; continue;
+    }
+    if (!response.ok) { await response.body?.cancel(); throw providerError(`Website returned HTTP ${response.status}`, 502); }
+    const type = response.headers.get('content-type') || '';
+    if (type && !/text\/|application\/(xhtml\+xml|json|xml)/i.test(type)) { await response.body?.cancel(); throw providerError('This URL is not a text/HTML source.', 415); }
+    let bytes = 0; const chunks = [];
+    for await (const chunk of response.body || []) { bytes += chunk.length; if (bytes > 5_000_000) throw providerError('Page exceeds the 5 MB extraction limit.', 413); chunks.push(chunk); }
+    return { html: Buffer.concat(chunks).toString('utf8'), url };
+  }
+  throw providerError('Too many redirects.', 502);
+}
+
+async function extractLiveUrl(url) {
+  const start = Date.now();
+  const { html, url: finalUrl } = await loadPublicHtml(url);
+  const res = { status: 200 };
+  const parsed = htmlToMarkdown(html, finalUrl);
+  const durationMs = Date.now() - start;
+  return {
+    url,
+    loadedUrl: finalUrl,
+    ...publishedContacts(html),
+    status: res.status,
+    durationMs,
+    title: parsed.title,
+    description: parsed.description,
+    wordCount: parsed.wordCount,
+    linksFound: parsed.linksFound,
+    crawl: {
+      loadedUrl: finalUrl,
+      loadedTime: new Date().toISOString(),
+      httpStatusCode: res.status,
+      depth: 0
+    },
+    metadata: {
+      canonicalUrl: parsed.canonicalUrl,
+      title: parsed.title,
+      description: parsed.description,
+      languageCode: parsed.languageCode,
+      openGraph: parsed.openGraph
+    },
+    headings: parsed.headings,
+    links: parsed.links,
+    markdown: parsed.markdown,
+    text: parsed.text
+  };
+}
+
+function extractUrlsFromInput(input) {
+  const urls = [];
+  if (!input || typeof input !== 'object') return urls;
+  if (Array.isArray(input.startUrls)) {
+    for (const item of input.startUrls) {
+      if (typeof item === 'string') urls.push(item);
+      else if (item && typeof item.url === 'string') urls.push(item.url);
+    }
+  }
+  if (Array.isArray(input.directUrls)) {
+    for (const u of input.directUrls) if (typeof u === 'string') urls.push(u);
+  }
+  if (typeof input.url === 'string') urls.push(input.url);
+  return urls.filter(Boolean).map(normalizeWebsiteUrl).slice(0, 5);
+}
+
+// Free zero-key live data engines (OpenStreetMap Nominatim + Overpass API)
+async function searchPlacesLive(query, location, limit = 25) {
+  const safeLimit = Math.max(1, Math.min(50, Number(limit) || 25));
+  const loc = String(location || 'Austin, TX').trim();
+  const term = String(query || 'cafe').trim().toLowerCase();
+
+  // Try Overpass API for dense real business POIs around the city first
+  try {
+    const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(loc)}`, {
+      headers: { 'User-Agent': 'Crawlix/2.0 (https://crawlix.dev)' },
+      signal: AbortSignal.timeout(6000)
+    });
+    const geo = await geoRes.json();
+    if (Array.isArray(geo) && geo[0]?.lat && geo[0]?.lon) {
+      const lat = Number(geo[0].lat);
+      const lon = Number(geo[0].lon);
+      const amenity = term.includes('hotel') ? 'hotel' : term.includes('restaurant') ? 'restaurant' : 'cafe';
+      const ovQuery = `[out:json][timeout:8];node["amenity"="${amenity}"](around:8000,${lat},${lon});out ${safeLimit};`;
+      const ovRes = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Crawlix/2.0' },
+        body: `data=${encodeURIComponent(ovQuery)}`,
+        signal: AbortSignal.timeout(9000)
+      });
+      const ov = await ovRes.json();
+      const elems = (ov?.elements || []).filter((e) => e.tags?.name).slice(0, safeLimit);
+      if (elems.length > 0) {
+        return elems.map((e, idx) => ({
+          rank: idx + 1,
+          title: e.tags.name,
+          address: [e.tags['addr:housenumber'], e.tags['addr:street'], e.tags['addr:city'] || loc].filter(Boolean).join(', '),
+          type: e.tags.amenity || amenity,
+          lat: Number(e.lat),
+          lon: Number(e.lon),
+          website: e.tags.website || '',
+          source: 'osm-overpass-live'
+        }));
+      }
+    }
+  } catch { /* fallback to Nominatim below */ }
+
+  const q = [query, location].filter(Boolean).join(' ').trim() || 'coffee Austin';
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=${safeLimit}&addressdetails=1&q=${encodeURIComponent(q)}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Crawlix/2.0 (https://crawlix.dev)' },
+    signal: AbortSignal.timeout(10000)
+  });
+  const rows = await res.json();
+  return (Array.isArray(rows) ? rows : []).map((p, idx) => ({
+    rank: idx + 1,
+    title: p.name || String(p.display_name || '').split(',')[0],
+    address: p.display_name,
+    type: p.type || p.class || 'place',
+    lat: Number(p.lat),
+    lon: Number(p.lon),
+    source: 'openstreetmap-live'
+  }));
+}
+
+async function searchWebLive(query, maxResults = 8) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const items = [];
+  // Primary: Hacker News Algolia live search JSON API (free, no key, returns real URLs & titles)
+  try {
+    const hnRes = await fetch(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&hitsPerPage=${maxResults}`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    const hn = await hnRes.json();
+    for (const hit of (hn.hits || [])) {
+      const href = hit.url || (hit.objectID ? `https://news.ycombinator.com/item?id=${hit.objectID}` : '');
+      if (hit.title && href && items.length < maxResults) {
+        items.push({ rank: items.length + 1, title: hit.title, url: href, points: hit.points || 0, source: 'hn-algolia-live' });
+      }
+    }
+  } catch { /* fallback below */ }
+  // Fallback/supplement: Wikipedia OpenSearch JSON API (free, no key)
+  if (items.length < 3) {
+    try {
+      const wkRes = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(q)}&limit=${maxResults}&format=json`, {
+        headers: { 'User-Agent': 'Crawlix/2.0 (https://crawlix.dev)' },
+        signal: AbortSignal.timeout(8000)
+      });
+      const wk = await wkRes.json();
+      const titles = wk[1] || [];
+      const urls = wk[3] || [];
+      for (let i = 0; i < titles.length && items.length < maxResults; i++) {
+        items.push({ rank: items.length + 1, title: titles[i], url: urls[i], source: 'wikipedia-live' });
+      }
+    } catch { /* ignore */ }
+  }
+  return items;
+}
+
+const db = loadDb();
+const pendingSpend = new Map();
+const publicProviders = createPublicProviders({ crawlPage: extractLiveUrl, loadHtml: loadPublicHtml, allowedUrl: isAllowedPublicUrl, searchPlaces: searchPlacesLive, legacySearch: searchWebLive });
+
+async function dispatchWebhooks(run, datasetId) {
+  const hooks = (db.webhooks || []).filter((hook) => hook.enabled && hook.eventType === 'RUN_SUCCEEDED' && isAllowedPublicUrl(hook.targetUrl));
+  await Promise.all(hooks.map(async (hook) => {
+    try {
+      const response = await fetch(hook.targetUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Crawlix-Webhook/3.0' }, body: JSON.stringify({ event: 'RUN_SUCCEEDED', run, datasetId, itemCount: run.items }), signal: AbortSignal.timeout(5000) });
+      hook.lastStatus = response.status;
+    } catch { hook.lastStatus = 0; }
+    hook.lastDeliveredAt = new Date().toISOString();
+  }));
+  if (hooks.length) saveDb(db);
+}
+
+async function executeRun(body, context = {}) {
+  const input = body.input ?? {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw providerError('Actor input must be a JSON object.', 400);
+  const volume = Number(body.volume ?? 1);
+  // Free public sources do not charge provider fees. Retain the local estimate
+  // for compatibility with the existing budget simulator.
+  const estCost = Number(body.estCost ?? 0);
+  if (!Number.isFinite(estCost) || estCost < 0 || !Number.isFinite(volume) || volume <= 0) throw providerError('Volume must be positive and estimated cost must be non-negative.', 400);
+  const usageDate = new Date().toISOString().slice(0, 10);
+  const spent = db.usage?.date === usageDate ? Number(db.usage.estimatedUsd || 0) : 0;
+  if (spent + (pendingSpend.get(usageDate) || 0) + estCost > db.settings.dailyCapUsd) throw providerError('Daily estimated run budget exceeded.', 429);
+  const actorId = body.actorId || 'website-content-crawler';
+  const definition = PUBLIC_PROVIDERS.find((row) => row.id === actorId);
+  if (!definition && body.useLiveCrawl !== false) throw providerError('Unknown Actor.', 404);
+  const started = Date.now();
+  const run = { id: `run_${crypto.randomBytes(4).toString('hex')}`, actorId,
+    actorName: body.actorName || actorId, actorSlug: body.actorSlug || `crawlix/${actorId}`,
+    status: 'RUNNING', mode: body.useLiveCrawl === false ? 'sandbox' : 'live-public',
+    trigger: context.scheduleId ? 'schedule' : 'manual', scheduleId: context.scheduleId || null,
+    createdAt: new Date().toISOString(), startedAt: new Date().toISOString(), duration: '0s',
+    items: 0, cost: `$${estCost.toFixed(2)}`, cu: 0.01, ram: 'Local', logs: [`[INFO] Starting ${actorId}`] };
+  db.runs.unshift(run);
+  db.runs = db.runs.slice(0, 50);
+  pendingSpend.set(usageDate, (pendingSpend.get(usageDate) || 0) + estCost);
+  saveDb(db);
+  try {
+    const result = body.useLiveCrawl === false
+      ? { items: Array.isArray(body.fallbackOutput) ? body.fallbackOutput : [], warnings: [], provider: 'Explicit sample data', mode: 'sandbox' }
+      : await publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`));
+    const datasetId = `ds_${crypto.randomBytes(4).toString('hex')}`;
+    const completedAt = new Date().toISOString();
+    Object.assign(run, { status: 'SUCCEEDED', datasetId, provider: result.provider, mode: result.mode, items: result.items.length, completedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
+    run.logs.push(...result.warnings.map((warning) => `[WARN] ${warning}`), `[SUCCESS] Saved ${result.items.length} real ${run.mode === 'sandbox' ? 'sample' : 'public-source'} records`);
+    const dataset = { id: datasetId, name: `${run.actorName} (${run.id})`, actorSlug: run.actorSlug, provider: result.provider, updatedAt: completedAt, items: result.items };
+    db.datasets[datasetId] = dataset;
+    db.usage = { date: usageDate, estimatedUsd: (db.usage?.date === usageDate ? Number(db.usage.estimatedUsd || 0) : 0) + estCost };
+    saveDb(db);
+    await dispatchWebhooks(run, datasetId);
+    return { run, dataset };
+  } catch (error) {
+    Object.assign(run, { status: 'FAILED', completedAt: new Date().toISOString(), duration: `${((Date.now() - started) / 1000).toFixed(2)}s`, error: error.message });
+    run.logs.push(`[ERROR] ${error.message}`);
+    saveDb(db);
+    error.run = run;
+    throw error;
+  } finally { pendingSpend.set(usageDate, Math.max(0, (pendingSpend.get(usageDate) || 0) - estCost)); }
+}
+
+// Legacy schedules had no saved input and never executed automatically. Pause
+// those once so turning on the engine cannot launch unspecified old demo jobs.
+for (const schedule of db.schedules) {
+  if (!schedule.input) {
+    Object.assign(schedule, { enabled: false, input: { url: 'https://example.com' }, timezone: 'UTC', nextRunAt: null, lastError: 'Legacy schedule paused: review and save its input before enabling.' });
+  }
+  if (schedule.running) { schedule.running = false; schedule.lastStatus = 'INTERRUPTED'; schedule.lastError = 'Server restarted during a run. Check the last run before retrying.'; }
+}
+for (const run of db.runs) if (run.status === 'RUNNING') { run.status = 'FAILED'; run.error = 'Server restarted before completion'; run.logs.push('[ERROR] Server restarted before completion'); }
+saveDb(db);
+const scheduler = createScheduler({ getSchedules: () => db.schedules,
+  persist: () => saveDb(db),
+  execute: (schedule) => executeRun({ actorId: schedule.actorId, actorName: schedule.name, actorSlug: schedule.actor, input: schedule.input, useLiveCrawl: true, estCost: 0 }, { scheduleId: schedule.id }) });
+
+const server = http.createServer(async (req, res) => {
+  const method = req.method || 'GET';
+  const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
+  const pathname = parsedUrl.pathname;
+
+  if (method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+    });
+    return res.end();
+  }
+
+  try {
+
+    if (pathname === '/api/health' && method === 'GET') {
+      const capabilities = await getRunnerCapabilities();
+      return sendJson(res, 200, { ok: true, mode: 'live-local', scheduler: scheduler.status(), uptimeSec: Math.round(process.uptime()), capabilities });
+    }
+
+    if (pathname === '/api/runner/status' && method === 'GET') {
+      return sendJson(res, 200, {
+        capabilities: await getRunnerCapabilities(),
+        proxy: resolveProxyConfig()
+      });
+    }
+
+    // Auth endpoints (salted scrypt passwords + persisted sessions)
+    if (!Array.isArray(db.users)) db.users = [];
+    if (!db.sessions || typeof db.sessions !== 'object') db.sessions = {};
+
+    if (pathname === '/api/auth/register' && method === 'POST') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const name = String(body.name || email.split('@')[0] || 'User').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Valid email is required' });
+      if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
+      if (db.users.some((u) => u.email === email)) return sendJson(res, 409, { error: 'Account already exists for this email' });
+
+      const user = { id: `usr_${crypto.randomBytes(4).toString('hex')}`, name, email, passwordHash: hashPassword(password), plan: 'free', creditsUsd: 5 };
+      db.users.push(user);
+      const token = createSessionToken();
+      db.sessions[token] = user.id;
+      saveDb(db);
+      return sendJson(res, 201, { token, user: { id: user.id, name: user.name, email: user.email, plan: user.plan, creditsUsd: user.creditsUsd } });
+    }
+
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const user = db.users.find((u) => u.email === email);
+      if (!user || !verifyPassword(password, user.passwordHash)) {
+        return sendJson(res, 401, { error: 'Invalid email or password' });
+      }
+      const token = createSessionToken();
+      db.sessions[token] = user.id;
+      saveDb(db);
+      return sendJson(res, 200, { token, user: { id: user.id, name: user.name, email: user.email, plan: user.plan, creditsUsd: user.creditsUsd } });
+    }
+
+    if (pathname === '/api/auth/me' && method === 'GET') {
+      const auth = String(req.headers.authorization || '');
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      const uid = db.sessions[token];
+      const user = db.users.find((u) => u.id === uid);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated' });
+      return sendJson(res, 200, { user: { id: user.id, name: user.name, email: user.email, plan: user.plan, creditsUsd: user.creditsUsd } });
+    }
+
+    if (pathname === '/api/auth/logout' && method === 'POST') {
+      const auth = String(req.headers.authorization || '');
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      if (token && db.sessions[token]) {
+        delete db.sessions[token];
+        saveDb(db);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // Billing & x402 Checkout endpoints
+    if (pathname === '/api/billing/checkout' && method === 'POST') {
+      const body = await readBody(req);
+      const plan = PLAN_CATALOG[String(body.planId || '').toLowerCase()];
+      if (!plan) return sendJson(res, 400, { error: 'Unknown plan' });
+      const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY);
+      if (!stripeConfigured) {
+        db.settings.user = { ...db.settings.user, plan: plan.name, creditsUsd: plan.creditsUsd };
+        saveDb(db);
+        return sendJson(res, 200, {
+          mode: 'local-plan-switch',
+          message: `Local preview switched to ${plan.name}. No payment was taken.`,
+          plan
+        });
+      }
+      return sendJson(res, 501, { error: 'Live checkout is not implemented. No payment or plan change was made.' });
+    }
+
+    if (pathname === '/api/billing/stripe-webhook' && method === 'POST') {
+      const event = await readBody(req);
+      return sendJson(res, 200, { received: true, type: event?.type || 'unknown' });
+    }
+
+    if (pathname === '/api/bootstrap' && method === 'GET') {
+      return sendJson(res, 200, {
+        settings: db.settings,
+        tokens: db.tokens,
+        runs: db.runs,
+        datasets: Object.values(db.datasets),
+        kvStore: db.kvStore,
+        schedules: db.schedules
+      });
+    }
+
+    // Settings (x402 cap / user session)
+    if (pathname === '/api/settings' && method === 'PATCH') {
+      const body = await readBody(req);
+      if (typeof body.dailyCapUsd === 'number') db.settings.dailyCapUsd = Math.max(1, Math.min(1000, body.dailyCapUsd));
+      if (body.user && typeof body.user === 'object') db.settings.user = { ...db.settings.user, ...body.user };
+      saveDb(db);
+      return sendJson(res, 200, db.settings);
+    }
+
+    // API Tokens
+    if (pathname === '/api/tokens' && method === 'GET') return sendJson(res, 200, db.tokens);
+    if (pathname === '/api/tokens' && method === 'POST') {
+      const body = await readBody(req);
+      const token = {
+        id: `tok_${crypto.randomBytes(4).toString('hex')}`,
+        label: body.label || 'Custom API Token',
+        value: `crx_api_${crypto.randomBytes(12).toString('hex')}`,
+        createdAt: new Date().toISOString()
+      };
+      db.tokens.unshift(token);
+      saveDb(db);
+      return sendJson(res, 201, token);
+    }
+    if (pathname.startsWith('/api/tokens/') && method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      db.tokens = db.tokens.filter((t) => t.id !== id);
+      saveDb(db);
+      return sendJson(res, 200, { deleted: id });
+    }
+
+    // Runs: real live URL crawl when URLs provided, else fallback realistic run
+    if (pathname === '/api/runs' && method === 'GET') return sendJson(res, 200, db.runs);
+    if (pathname === '/api/runs' && method === 'POST') {
+      return sendJson(res, 201, await executeRun(await readBody(req)));
+    }
+    if (pathname.startsWith('/api/runs/') && method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      db.runs = db.runs.filter((r) => r.id !== id);
+      saveDb(db);
+      return sendJson(res, 200, { deleted: id });
+    }
+
+    // Datasets
+    if (pathname === '/api/datasets' && method === 'GET') {
+      return sendJson(res, 200, Object.values(db.datasets));
+    }
+    if (pathname.startsWith('/api/datasets/') && method === 'GET') {
+      const id = pathname.split('/').pop();
+      const ds = db.datasets[id];
+      if (!ds) return sendJson(res, 404, { error: 'Dataset not found' });
+      return sendJson(res, 200, ds);
+    }
+    if (pathname.startsWith('/api/datasets/') && method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      delete db.datasets[id];
+      saveDb(db);
+      return sendJson(res, 200, { deleted: id });
+    }
+
+    // Key-Value Store
+    if (pathname === '/api/kv-store' && method === 'GET') return sendJson(res, 200, db.kvStore);
+    if (pathname === '/api/kv-store' && method === 'POST') {
+      const body = await readBody(req);
+      if (!String(body.key || '').trim()) return sendJson(res, 400, { error: 'key is required' });
+      db.kvStore[String(body.key).trim()] = String(body.value ?? '');
+      saveDb(db);
+      return sendJson(res, 200, db.kvStore);
+    }
+    if (pathname.startsWith('/api/kv-store/') && method === 'DELETE') {
+      const key = decodeURIComponent(pathname.slice('/api/kv-store/'.length));
+      delete db.kvStore[key];
+      saveDb(db);
+      return sendJson(res, 200, db.kvStore);
+    }
+
+    // Request Queue (persistent URL queue)
+    if (!Array.isArray(db.queue)) {
+      db.queue = [
+        { id: 'q_1', url: 'https://example.com', status: 'HANDLED', depth: 0 },
+        { id: 'q_2', url: 'https://crawlee.dev/docs', status: 'PENDING', depth: 1 },
+        { id: 'q_3', url: 'https://docs.crawlix.dev/platform/actors', status: 'PENDING', depth: 1 }
+      ];
+    }
+    if (pathname === '/api/queue' && method === 'GET') return sendJson(res, 200, db.queue);
+    if (pathname === '/api/queue' && method === 'POST') {
+      const body = await readBody(req);
+      const rawUrl = normalizeWebsiteUrl(body.url);
+      if (!isAllowedPublicUrl(rawUrl)) return sendJson(res, 400, { error: 'Enter a valid public website URL.' });
+      const item = { id: `q_${crypto.randomBytes(3).toString('hex')}`, url: rawUrl, status: 'PENDING', depth: Number(body.depth || 0) };
+      db.queue.unshift(item);
+      saveDb(db);
+      return sendJson(res, 201, db.queue);
+    }
+    if (pathname.startsWith('/api/queue/') && pathname.endsWith('/run') && method === 'POST') {
+      const entry = db.queue.find((row) => row.id === pathname.split('/')[3]);
+      if (!entry) throw providerError('Queue item not found', 404);
+      if (entry.status === 'RUNNING') throw providerError('Queue item already running', 409);
+      entry.status = 'RUNNING'; saveDb(db);
+      try {
+        const result = await executeRun({ actorId: 'website-content-crawler', actorName: 'Queued website crawl', input: { url: entry.url, maxCrawlPages: 1 }, useLiveCrawl: true });
+        entry.status = 'HANDLED'; entry.lastError = null; entry.datasetId = result.dataset.id; saveDb(db);
+        return sendJson(res, 200, { queue: db.queue, ...result });
+      } catch (error) { entry.status = 'FAILED'; entry.lastError = error.message; saveDb(db); throw error; }
+    }
+    if (pathname.startsWith('/api/queue/') && method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      db.queue = db.queue.filter((x) => x.id !== id);
+      saveDb(db);
+      return sendJson(res, 200, db.queue);
+    }
+
+    // Real Outbound Webhooks (fires JSON POST on run completion)
+    if (!Array.isArray(db.webhooks)) db.webhooks = [];
+    if (pathname === '/api/webhooks' && method === 'GET') return sendJson(res, 200, db.webhooks);
+    if (pathname === '/api/webhooks' && method === 'POST') {
+      const body = await readBody(req);
+      const targetUrl = String(body.targetUrl || '').trim();
+      if (!isAllowedPublicUrl(targetUrl)) return sendJson(res, 400, { error: 'Valid public https:// webhook URL required' });
+      const hook = {
+        id: `wh_${crypto.randomBytes(3).toString('hex')}`,
+        eventType: body.eventType || 'RUN_SUCCEEDED',
+        targetUrl,
+        enabled: true,
+        lastStatus: null
+      };
+      db.webhooks.unshift(hook);
+      saveDb(db);
+      return sendJson(res, 201, db.webhooks);
+    }
+    if (pathname.startsWith('/api/webhooks/') && method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      db.webhooks = db.webhooks.filter((w) => w.id !== id);
+      saveDb(db);
+      return sendJson(res, 200, db.webhooks);
+    }
+
+    // Automatic local scheduling (server must remain running).
+    if (pathname === '/api/providers' && method === 'GET') return sendJson(res, 200, { mode: 'free-public-sources', providers: PUBLIC_PROVIDERS });
+    if (pathname === '/api/scheduler/status' && method === 'GET') return sendJson(res, 200, scheduler.status());
+    if (pathname === '/api/schedules' && method === 'GET') return sendJson(res, 200, db.schedules);
+    if (pathname === '/api/schedules' && method === 'POST') {
+      const body = await readBody(req);
+      const schedule = validateSchedule({ id: `sch_${crypto.randomBytes(4).toString('hex')}`, name: String(body.name || 'Website monitor').slice(0, 120),
+        cron: body.cron || '0 9 * * *', timezone: body.timezone || 'UTC', actorId: body.actorId || 'website-content-crawler',
+        actor: body.actor || 'crawlix/website-content-crawler', input: body.input ?? { url: 'https://example.com' }, enabled: body.enabled === true, lastRun: null, running: false });
+      if (!PUBLIC_PROVIDERS.some((row) => row.id === schedule.actorId)) throw providerError('Unknown schedule Actor.', 400);
+      db.schedules.unshift(schedule); saveDb(db);
+      return sendJson(res, 201, schedule);
+    }
+    if (/^\/api\/schedules\/[^/]+\/run$/.test(pathname) && method === 'POST') {
+      const schedule = db.schedules.find((row) => row.id === pathname.split('/')[3]);
+      if (!schedule) throw providerError('Schedule not found', 404);
+      return sendJson(res, 200, await scheduler.run(schedule));
+    }
+    if (pathname.startsWith('/api/schedules/') && method === 'PATCH') {
+      const schedule = db.schedules.find((row) => row.id === pathname.split('/').pop());
+      if (!schedule) throw providerError('Schedule not found', 404);
+      const body = await readBody(req);
+      if (schedule.running && Object.keys(body).some((key) => key !== 'enabled')) throw providerError('Pause and wait for this run to finish before editing.', 409);
+      const fields = Object.fromEntries(['name', 'cron', 'timezone', 'actorId', 'actor', 'input', 'enabled'].filter((key) => Object.hasOwn(body, key)).map((key) => [key, body[key]]));
+      if (fields.enabled !== undefined && typeof fields.enabled !== 'boolean') throw providerError('enabled must be true or false', 400);
+      const next = validateSchedule({ ...schedule, ...fields });
+      if (!PUBLIC_PROVIDERS.some((row) => row.id === next.actorId)) throw providerError('Unknown schedule Actor.', 400);
+      if (!schedule.running) next.lastError = null;
+      Object.assign(schedule, next); saveDb(db);
+      return sendJson(res, 200, schedule);
+    }
+    if (pathname.startsWith('/api/schedules/') && method === 'DELETE') {
+      const schedule = db.schedules.find((row) => row.id === pathname.split('/').pop());
+      if (schedule?.running) throw providerError('Pause and wait for the active run before deleting.', 409);
+      db.schedules = db.schedules.filter((row) => row.id !== pathname.split('/').pop()); saveDb(db);
+      return sendJson(res, 200, { deleted: pathname.split('/').pop() });
+    }
+
+    // Real MCP JSON-RPC 2.0 endpoint
+    if (pathname === '/api/mcp' && method === 'POST') {
+      const body = await readBody(req);
+      if (body.jsonrpc !== '2.0' || typeof body.method !== 'string') return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, error: { code: -32600, message: 'Invalid Request' } });
+      if (body.method === 'initialize') return sendJson(res, 200, {
+        jsonrpc: '2.0', id: body.id ?? null,
+        result: { protocolVersion: '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'crawlix-local', version: '2.1.0' } }
+      });
+      if (body.id === undefined && body.method.startsWith('notifications/')) { res.writeHead(202); return res.end(); }
+      if (body.method === 'ping') return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: {} });
+      if (body.method === 'tools/list') {
+        return sendJson(res, 200, {
+          jsonrpc: '2.0',
+          id: body.id ?? 1,
+          result: {
+            tools: [
+              {
+                name: 'website-content-crawler',
+                description: 'Fetch a live URL and return clean Markdown, title, word count, and links.',
+                inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }
+              },
+              {
+                name: 'run-public-actor',
+                description: 'Run an Actor against free public sources and persist real records. No sample fallback.',
+                inputSchema: { type: 'object', properties: { actorId: { type: 'string' }, input: { type: 'object' } }, required: ['actorId', 'input'] }
+              },
+              {
+                name: 'list-public-providers',
+                description: 'List free live sources and the actual capability of each Actor.',
+                inputSchema: { type: 'object', properties: {} }
+              },
+              {
+                name: 'list-datasets',
+                description: 'List all saved Datasets in Crawlix local storage.',
+                inputSchema: { type: 'object', properties: {} }
+              }
+            ]
+          }
+        });
+      }
+      if (body.method === 'tools/call') {
+        const toolName = body.params?.name;
+        if (toolName === 'list-public-providers') return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: JSON.stringify(PUBLIC_PROVIDERS) }] } });
+        if (toolName === 'run-public-actor') {
+          try {
+            const args = body.params?.arguments || {};
+            const result = await executeRun({ actorId: args.actorId, input: args.input, useLiveCrawl: true });
+            return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+          } catch (error) { return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
+        }
+        if (toolName === 'website-content-crawler') {
+          const target = normalizeWebsiteUrl(body.params?.arguments?.url);
+          if (!target || !isAllowedPublicUrl(target)) {
+            return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? 1, error: { code: -32602, message: 'Provide a valid public http/https URL' } });
+          }
+          let result;
+          try { result = await extractLiveUrl(target); } catch (err) { return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result: { isError: true, content: [{ type: 'text', text: err.message }] } }); }
+          return sendJson(res, 200, {
+            jsonrpc: '2.0',
+            id: body.id ?? 1,
+            result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
+          });
+        }
+        if (toolName === 'list-datasets') {
+          return sendJson(res, 200, {
+            jsonrpc: '2.0',
+            id: body.id ?? 1,
+            result: { content: [{ type: 'text', text: JSON.stringify(Object.values(db.datasets).map((d) => ({ id: d.id, name: d.name, items: d.items.length })), null, 2) }] }
+          });
+        }
+      }
+      return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? 1, error: { code: -32601, message: 'Method not found' } });
+    }
+
+    // Serve built frontend static files (dist/) for single-server production deploy
+    if (!pathname.startsWith('/api/') && method === 'GET' && fs.existsSync(DIST_DIR)) {
+      const safeRel = path.normalize(pathname).replace(/^(\.\.(\/|\\|$))+/, '');
+      let filePath = path.join(DIST_DIR, safeRel === '/' ? 'index.html' : safeRel);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(DIST_DIR, 'index.html');
+      }
+      if (fs.existsSync(filePath)) {
+        const ext = path.extname(filePath).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        return fs.createReadStream(filePath).pipe(res);
+      }
+    }
+
+    return sendJson(res, 404, { error: 'Not found' });
+  } catch (err) {
+    return sendJson(res, err.status || (/Invalid JSON|Body too large/.test(err?.message) ? 400 : 500), { error: err?.message || 'Server error', ...(err.run ? { run: err.run } : {}) });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  if (process.env.SCHEDULER_ENABLED !== '0') scheduler.start();
+  console.log(`[Crawlix API] Listening on http://127.0.0.1:${PORT}`);
+});
+
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { scheduler.stop(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });

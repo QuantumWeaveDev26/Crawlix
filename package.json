@@ -1,0 +1,32 @@
+{
+  "name": "crawlix",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "server": "node server.mjs",
+    "build": "tsc && vite build",
+    "start": "node server.mjs",
+    "preview": "vite preview",
+    "test:smoke": "node tests/local-smoke.mjs",
+    "test:unit": "node --test tests/scheduler-providers.test.mjs tests/public-metadata.test.mjs",
+    "test:live": "node tests/live-public.mjs",
+    "test:social:live": "node tests/social-public-live.mjs"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "cron-parser": "^5.11.0",
+    "entities": "^6.0.1",
+    "fast-xml-parser": "^5.12.2",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

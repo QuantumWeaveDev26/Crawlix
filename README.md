@@ -1,0 +1,90 @@
+# Crawlix
+
+Web data platform for AI agents with live crawling, transparent pricing, visual end-to-end workflows, persistent storage, and a built-in JSON-RPC 2.0 MCP server.
+
+## Run Locally
+```bash
+npm install
+npm run server   # API on http://127.0.0.1:5174
+npm run dev      # Frontend on http://localhost:5173
+```
+
+## Production Build & Single-Server Start
+```bash
+npm run build
+npm start        # Serves dist/ and /api/* on PORT (default 5174)
+```
+
+## Docker Deploy
+```bash
+docker build -t crawlix .
+docker run -p 8080:8080 crawlix
+```
+
+## Environment Variables
+Copy `.env.example` to `.env` and fill in optional credentials for Stripe, OAuth, rotating proxies (`APIFY_PROXY_URL`), `x402`, and Docker execution (`DOCKER_ENABLED=1`).
+
+## Automatic scheduling
+
+Open `#/console?tab=schedules`. Create or edit a schedule with its Actor, cron expression, IANA timezone and saved JSON input, then enable it. Five-field cron is minute-based; six-field cron includes seconds. Automatic runs use live public data, never sample fallback. The server must stay running; closing the browser is fine. Windows sleep, shutdown or stopping Node pauses execution. On restart the engine combines unclaimed missed occurrences into one catch-up run. An occurrence claimed before an interrupted run is not blindly replayed.
+
+Per-schedule overlap is prevented, with at most two concurrent scheduled jobs. Next time, last status/error, run and dataset IDs persist in the local database. A three-second UI poll displays background work without reload. Successful schedule cards include Open in Storage for their exact saved dataset. Storage offers CSV and JSON downloads; empty datasets disable export. Legacy schedules without saved input are paused during migration; edit and save before enabling. Existing database content is backed up before the first scheduler-enabled restart.
+
+## Free live providers
+
+Open `#/console?tab=providers` for exact capability descriptions and live-run buttons. The UI runs real sources and no longer preloads sample result tables. Every successful record contains source provenance. Empty results stay empty; failed sources produce failed runs without invented datasets.
+
+| Actor | Actual free source | Scope |
+| --- | --- | --- |
+| Website / HTTP crawler | Supplied public websites | Same-site traversal, text/Markdown/metadata, up to 20 pages and 5 MB per page |
+| Public places | OpenStreetMap | Place names, addresses and coordinates; available contact tags |
+| Web search | Bing RSS; HN/Wikipedia fallback | Source-labeled public results, not Google SERP/ads |
+| RAG browser | Public search or supplied URLs | Retrieved text and Markdown, per-page errors |
+| YouTube | oEmbed, channel RSS, public channel-page fallback | Video metadata or recent channel videos; no transcripts/media |
+| TikTok | Official public oEmbed, directly or through free Reader relay | Public video/profile metadata; relay provenance and cache flag; no bulk hashtag scraping |
+| Products | Product JSON-LD, price metadata, supported HTML | Actual observed product data, no estimates |
+| Company contacts | Company site and its public contact page | Published emails/description, no inferred private enrichment |
+| Filings | SEC EDGAR submissions API | CIK/ticker filing metadata and actual document links |
+| Instagram / Facebook | Public HTML | Only metadata exposed without login; no private/login-gated posts |
+
+No paid provider credentials are needed or used. Live checks now return saved records for Instagram public metadata, TikTok profile metadata and YouTube channel listings, alongside the other public adapters. The product test uses Books to Scrape, a public training shop, rather than a commercial price feed. Public sources can change or deny access; failures never produce invented results.
+
+Instagram parses the public page's canonical URL, description and Open Graph fields, with identity checks. Login-only pages still fail explicitly. YouTube falls back from an unavailable RSS feed to the verified channel's public video listing; relative publication labels remain labels, rather than invented timestamps. Neither adapter downloads media.
+
+TikTok first requests official oEmbed directly. For network errors or server failures, it can request the same public JSON through free Jina Reader's direct HTTP engine. The public URL is sent to that relay; results expose sourceUrl, retrievalUrl, viaRelay and relayMayCache. Explicit access denials do not trigger this fallback. Disable it with TIKTOK_PUBLIC_RELAY=0 or input allowPublicRelay:false. Embed player HTML is discarded.
+
+Provider references: [SEC APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces), [TikTok oEmbed](https://developers.tiktok.com/docs/en/embed-videos), [Jina Reader](https://jina.ai/en-US/reader/), [cron-parser](https://github.com/harrisiirak/cron-parser).
+
+## API and MCP
+
+- `GET /api/providers`: capabilities and source names.
+- `GET /api/scheduler/status`: engine activity and last tick.
+- `POST /api/schedules`: `{ name, actorId, cron, timezone, input, enabled }`.
+- `PATCH /api/schedules/:id`: save input, cron/timezone or enabled state.
+- `POST /api/schedules/:id/run`: shared live executor, persisted result and schedule history.
+- `POST /api/runs`: `{ actorId, input, useLiveCrawl: true }`.
+- MCP exposes `run-public-actor`, `list-public-providers`, `website-content-crawler`, and `list-datasets`.
+
+The explicit `useLiveCrawl:false` API path remains only for backward compatibility/tests; neither the scheduler nor the live UI uses it.
+
+## Tests and verification
+
+- `npm run build`: TypeScript and production Vite build.
+- `npm run test:unit`: 23 scheduler/adapter tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
+- `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
+- `npm run test:smoke`: 56 isolated API regression checks on port 5185.
+- `npm run test:live`: actual automatic BrandMint run, restart/pause persistence, and live public-provider requests on port 5187. Writes `outputs/live-public-verification.json`, including failures. These tests use temporary databases retained in the OS temporary directory for inspection.
+
+Node 24+ is required. Set AUDIT_PORT or LIVE_TEST_PORT to change test ports. Do not run two Node processes against the same database; the scheduler is a single-process local worker.
+
+Live payments, remote OAuth, private social data, proxy routing and browser/container execution remain outside this free-public-source release. Plan buttons remain a local preview, not a real billing transaction.
+
+## Restart regression check — 2026-12-25
+
+The app was restarted successfully with all fixes loaded. The production build, 56 API checks and 23 scheduler/provider tests passed. The expanded live suite verifies automatic execution, pause/restart persistence, an enabled schedule catching up after downtime, failure recovery without stale dataset references, and equality of returned versus persisted provider datasets. Published mailto/tel links are retained in contact data; irrelevant public-search matches and wrong-site results are filtered. Temporary 429/502/503/504 read errors get one bounded retry.
+
+Current verification: Instagram public metadata, TikTok official oEmbed through the free Reader relay, and YouTube channel-page fallback all returned real records through both the API and browser. The direct TikTok connection and YouTube RSS remain unavailable on this network; their documented metadata fallbacks succeed. TikTok JSON download was also verified. See outputs/social-public-verification.json for the strict three-provider evidence and outputs/live-public-verification.json for scheduler and wider provider results.
+
+## Scheduled social workflow verification
+
+TikTok, Instagram and YouTube channel schedules were created in the UI and completed automatically with real public metadata. Open in Storage selected each correct dataset; all six downloaded CSV/JSON files matched the stored records, including nested fields and Unicode. Verification schedules are paused. See `outputs/social-scheduled-verification.json` for IDs, occurrence timestamps and download paths.
