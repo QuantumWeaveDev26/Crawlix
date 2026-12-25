@@ -8,6 +8,7 @@ import { SchedulesView } from './SchedulesView';
 import { MonitoringView } from './MonitoringView';
 import { IntegrationsView } from './IntegrationsView';
 import { ProvidersView } from './ProvidersView';
+import { EnterpriseView } from './EnterpriseView';
 import { ACTORS } from '../data/catalog';
 import type { ConsoleRun, Actor } from '../data/catalog';
 import type { DatasetRecord } from './ActorDrawer';
@@ -56,7 +57,7 @@ interface ConsoleViewProps {
   onDatasetSaved: (dataset: DatasetRecord) => void;
 }
 
-type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations' | 'monitoring';
+type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations' | 'monitoring' | 'enterprise';
 
 function formatDatasetValue(value: unknown): string {
   if (value == null) return '';
@@ -82,7 +83,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   };
   const readTab = (): ConsoleTab => {
     const value = new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') as ConsoleTab;
-    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations', 'monitoring'].includes(value) ? value : 'runs';
+    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations', 'monitoring', 'enterprise'].includes(value) ? value : 'runs';
   };
   const [tab, setTabState] = useState<ConsoleTab>(readTab);
   const setTab = (value: ConsoleTab) => {
@@ -277,6 +278,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     { key: 'monitoring', label: 'Tasks & Alerts', icon: <Activity size={16} /> },
     { key: 'integrations', label: 'Free Integrations', icon: <GitBranch size={16} /> },
     { key: 'providers', label: 'Live Public Sources', icon: <Zap size={16} /> },
+    { key: 'enterprise', label: 'Cloud Platform', icon: <Shield size={16} />, badge: 'New' },
     { key: 'proxies', label: 'Proxy & Unblocker', icon: <Shield size={16} /> },
     { key: 'schedules', label: 'Schedules & Hooks', icon: <Clock size={16} /> }
   ];
@@ -769,6 +771,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           </div>
         )}
 
+        {tab === 'enterprise' && <EnterpriseView />}
         {tab === 'proxies' && (
           <div>
             <h1 style={{ fontSize: 24, fontWeight: 600, marginBottom: 6 }}>Proxy & Unblocker Telemetry</h1>

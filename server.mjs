@@ -18,6 +18,18 @@ import {
   getRunnerCapabilities,
   resolveProxyConfig
 } from './auth-billing-runner.mjs';
+import {
+  ensureEnterpriseState,
+  createCloudJob,
+  processCloudJob,
+  createBrowserJob,
+  createProxyProfile,
+  createCustomActor,
+  addTeamMember,
+  getCloudOpsSnapshot,
+  appendOpsLog,
+  ROLES
+} from './cloud-enterprise.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 if (fs.existsSync(path.join(__dirname, '.env'))) process.loadEnvFile(path.join(__dirname, '.env'));
@@ -912,6 +924,114 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? 1, error: { code: -32601, message: 'Method not found' } });
+    }
+
+    // Enterprise Cloud Platform APIs (Jobs, Browser, Proxies, Custom Actors, Marketplace, Teams/RBAC, Ops/Backups)
+    if (pathname.startsWith('/api/enterprise/')) {
+      ensureEnterpriseState(db);
+      if (pathname === '/api/enterprise/overview' && method === 'GET') {
+        return sendJson(res, 200, {
+          cloudJobs: db.cloudJobs,
+          browserJobs: db.browserJobs,
+          proxyProfiles: db.proxyProfiles,
+          customActors: db.customActors,
+          teamMembers: db.teamMembers,
+          ops: getCloudOpsSnapshot(db)
+        });
+      }
+      if (pathname === '/api/enterprise/jobs' && method === 'POST') {
+        const body = await readBody(req);
+        const job = createCloudJob(db, body);
+        saveDb(db);
+        if (body.runNow) {
+          const finished = await processCloudJob(db, job.id, async (u) => {
+            if (!isAllowedPublicUrl(u)) throw new Error('Public http/https URL required');
+            return extractLiveUrl(u);
+          }, saveDb);
+          return sendJson(res, 201, finished);
+        }
+        return sendJson(res, 201, job);
+      }
+      if (/^\/api\/enterprise\/jobs\/[^/]+\/run$/.test(pathname) && method === 'POST') {
+        const id = pathname.split('/')[4];
+        const finished = await processCloudJob(db, id, async (u) => {
+          if (!isAllowedPublicUrl(u)) throw new Error('Public http/https URL required');
+          return extractLiveUrl(u);
+        }, saveDb);
+        return sendJson(res, 200, finished);
+      }
+      if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'DELETE') {
+        const id = pathname.split('/')[4];
+        db.cloudJobs = db.cloudJobs.filter((j) => j.id !== id);
+        saveDb(db);
+        return sendJson(res, 200, { deleted: id });
+      }
+      if (pathname === '/api/enterprise/browser-jobs' && method === 'POST') {
+        const job = createBrowserJob(db, await readBody(req));
+        saveDb(db);
+        return sendJson(res, 201, job);
+      }
+      if (/^\/api\/enterprise\/browser-jobs\/[^/]+$/.test(pathname) && method === 'DELETE') {
+        const id = pathname.split('/')[4];
+        db.browserJobs = db.browserJobs.filter((b) => b.id !== id);
+        saveDb(db);
+        return sendJson(res, 200, { deleted: id });
+      }
+      if (pathname === '/api/enterprise/proxies' && method === 'POST') {
+        const profile = createProxyProfile(db, await readBody(req));
+        saveDb(db);
+        return sendJson(res, 201, profile);
+      }
+      if (/^\/api\/enterprise\/proxies\/[^/]+$/.test(pathname) && method === 'DELETE') {
+        const id = pathname.split('/')[4];
+        db.proxyProfiles = db.proxyProfiles.filter((p) => p.id !== id);
+        saveDb(db);
+        return sendJson(res, 200, { deleted: id });
+      }
+      if (pathname === '/api/enterprise/custom-actors' && method === 'POST') {
+        const actor = createCustomActor(db, await readBody(req));
+        saveDb(db);
+        return sendJson(res, 201, actor);
+      }
+      if (/^\/api\/enterprise\/custom-actors\/[^/]+$/.test(pathname) && method === 'PATCH') {
+        const id = pathname.split('/')[4];
+        const body = await readBody(req);
+        const actor = db.customActors.find((a) => a.id === id);
+        if (!actor) throw providerError('Custom Actor not found.', 404);
+        if (typeof body.published === 'boolean') actor.published = body.published;
+        appendOpsLog(db, 'info', 'marketplace', `${actor.slug} ${actor.published ? 'published' : 'unpublished'}`);
+        saveDb(db);
+        return sendJson(res, 200, actor);
+      }
+      if (/^\/api\/enterprise\/custom-actors\/[^/]+$/.test(pathname) && method === 'DELETE') {
+        const id = pathname.split('/')[4];
+        db.customActors = db.customActors.filter((a) => a.id !== id);
+        saveDb(db);
+        return sendJson(res, 200, { deleted: id });
+      }
+      if (pathname === '/api/enterprise/team' && method === 'POST') {
+        const member = addTeamMember(db, await readBody(req));
+        saveDb(db);
+        return sendJson(res, 201, member);
+      }
+      if (/^\/api\/enterprise\/team\/[^/]+$/.test(pathname) && method === 'PATCH') {
+        const id = pathname.split('/')[4];
+        const body = await readBody(req);
+        const member = db.teamMembers.find((m) => m.id === id);
+        if (!member) throw providerError('Member not found.', 404);
+        if (ROLES.includes(body.role)) member.role = body.role;
+        saveDb(db);
+        return sendJson(res, 200, member);
+      }
+      if (/^\/api\/enterprise\/team\/[^/]+$/.test(pathname) && method === 'DELETE') {
+        const id = pathname.split('/')[4];
+        db.teamMembers = db.teamMembers.filter((m) => m.id !== id);
+        saveDb(db);
+        return sendJson(res, 200, { deleted: id });
+      }
+      if (pathname === '/api/enterprise/backup' && method === 'GET') {
+        return sendJson(res, 200, { exportedAt: new Date().toISOString(), version: '2.2', state: db });
+      }
     }
 
     // Serve built frontend static files (dist/) for single-server production deploy
