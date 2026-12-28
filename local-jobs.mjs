@@ -266,6 +266,14 @@ export function createBrowserJob(db, payload = {}) {
   db.browserJobs.unshift(job);
   return job;
 }
+export function updateBrowserJob(db, jobId, payload = {}) {
+  const job=db.browserJobs.find((job)=>job.id===jobId);
+  if(!job)throw fail('Browser flow not found.',404);
+  if(job.status==='running')throw fail('Wait for the running flow before editing.',409);
+  const input=validateBrowserInput({...job,...payload});
+  Object.assign(job,input,{name:String(payload.name||job.name).slice(0,120),updatedAt:new Date().toISOString(),revision:(job.revision||1)+1,status:'saved',datasetId:null,runId:null,lastTrace:[],lastSummary:null,error:null});
+  return job;
+}
 export function createCustomActor(db, payload = {}) {
   ensureEnterpriseState(db);
   if (payload.code)

@@ -56,7 +56,7 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
   }
   return <section>
     <h1 style={{ fontSize: 24 }}>Automatic schedules</h1>
-    <p style={{ color: 'var(--text-secondary)', margin: '8px 0 20px', fontSize: 13 }}>Runs automatically while this local server is running. Missed occurrences are combined into one catch-up run after restart. Choose an Actor, public import or saved task. Saved-task schedules use the task's latest saved input and monitoring settings. Each schedule runs once at a time; pausing lets an in-flight run finish.</p>
+    <p style={{ color: 'var(--text-secondary)', margin: '8px 0 20px', fontSize: 13 }}>Runs automatically while this local server is running. Read-only schedules combine missed occurrences into one catch-up run after restart. Form-submission schedules pause after restart for review and need explicit submission permission. Choose an Actor, public import or saved task. Saved-task schedules use the task's latest saved input and monitoring settings. Each schedule runs once at a time; pausing lets an in-flight run finish.</p>
     {message && <div role="status" className="card" style={{ padding: 14, marginBottom: 16 }}>{message}</div>}
     <form className="card" style={{ padding: 20, display: 'grid', gap: 12, marginBottom: 24 }} onSubmit={(event) => {
       event.preventDefault(); void action('save', async () => {

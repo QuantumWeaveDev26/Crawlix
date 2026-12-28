@@ -1,5 +1,7 @@
-import { useAccess } from '../access';
-import { apiFetch as fetch } from '../api';
+import { BrowserLab } from "./BrowserLab";
+import type { BrowserFlow } from "./BrowserLab";
+import { useAccess } from "../access";
+import { apiFetch as fetch } from "../api";
 import { useEffect, useState } from "react";
 import { ACTORS } from "../data/catalog";
 import { SourceFields } from "./SourceFields";
@@ -14,14 +16,7 @@ type Job = {
   error?: string;
   entries?: { url: string; status: string; attempts: number; error?: string }[];
 };
-type Flow = {
-  id: string;
-  name: string;
-  url: string;
-  status: string;
-  datasetId?: string;
-  error?: string;
-};
+type Flow = BrowserFlow;
 type Recipe = {
   id: string;
   name: string;
@@ -44,9 +39,6 @@ type State = {
     logs: { id: string; timestamp: string; level: string; message: string }[];
   };
 };
-const browserDefault = ACTORS.find(
-  (actor) => actor.id === "browser-crawler",
-)!.defaultInput;
 const sourceOptions = [
   ...ACTORS,
   {
@@ -72,7 +64,8 @@ export function EnterpriseView({
 }: {
   onOpenDataset: (id: string) => void;
 }) {
-  const access=useAccess();const readOnly=!access.permissions.includes('edit');
+  const access = useAccess();
+  const readOnly = !access.permissions.includes("edit");
   const [section, setSection] = useState("batches");
   const [data, setData] = useState<State | null>(null);
   const [message, setMessage] = useState("");
@@ -81,11 +74,6 @@ export function EnterpriseView({
   const [urls, setUrls] = useState("https://example.com\nhttps://example.org");
   const [concurrency, setConcurrency] = useState(2);
   const [retries, setRetries] = useState(1);
-  const [flowName, setFlowName] = useState("Public browser extraction");
-  const [browserInput, setBrowserInput] = useState<Record<string, unknown>>(
-    structuredClone(browserDefault),
-  );
-  const [steps, setSteps] = useState<{ action: string; target: string }[]>([]);
   const [recipeName, setRecipeName] = useState("");
   const [source, setSource] = useState("website-content-crawler");
   const [recipeInput, setRecipeInput] = useState<Record<string, unknown>>({
@@ -378,166 +366,12 @@ export function EnterpriseView({
             </>
           )}
           {section === "browser" && (
-            <>
-              <p style={{ marginBottom: 16 }}>
-                Chromium:{" "}
-                {data.browser.installed
-                  ? "Installed and available"
-                  : "Not installed; follow the browser setup instructions in README"}
-                . Renders JavaScript, waits for elements, scrolls and reads
-                selected fields. Only public read requests are allowed; media,
-                downloads and login sessions are disabled.
-              </p>
-              <form
-                className="card"
-                style={{ ...card, display: "grid", gap: 12 }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void action(async () => {
-                    await request("browser-jobs", "POST", {
-                      name: flowName,
-                      ...browserInput,
-                      steps,
-                    });
-                    setMessage(
-                      "Browser flow saved. Select Run flow to collect real data.",
-                    );
-                  });
-                }}
-              >
-                <label>
-                  Flow name
-                  <input
-                    className="input"
-                    value={flowName}
-                    onChange={(e) => setFlowName(e.target.value)}
-                    required
-                  />
-                </label>
-                <SourceFields value={browserInput} onChange={setBrowserInput} />
-                <h3>Optional navigation steps</h3>
-                {steps.map((step, index) => (
-                  <div
-                    key={index}
-                    style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
-                  >
-                    <label>
-                      Action
-                      <select
-                        className="input"
-                        value={step.action}
-                        onChange={(e) =>
-                          setSteps(
-                            steps.map((value, i) =>
-                              i === index
-                                ? { ...value, action: e.target.value }
-                                : value,
-                            ),
-                          )
-                        }
-                      >
-                        <option value="wait">Wait for element</option>
-                        <option value="click">Click element</option>
-                        <option value="scroll">Scroll page</option>
-                      </select>
-                    </label>
-                    {step.action !== "scroll" && (
-                      <label>
-                        Element selector
-                        <input
-                          className="input"
-                          value={step.target}
-                          onChange={(e) =>
-                            setSteps(
-                              steps.map((value, i) =>
-                                i === index
-                                  ? { ...value, target: e.target.value }
-                                  : value,
-                              ),
-                            )
-                          }
-                        />
-                      </label>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() =>
-                        setSteps(steps.filter((_, i) => i !== index))
-                      }
-                    >
-                      Remove step
-                    </button>
-                  </div>
-                ))}
-                <button
-                  className="btn btn-outline"
-                  type="button"
-                  disabled={steps.length >= 10}
-                  onClick={() =>
-                    setSteps([...steps, { action: "wait", target: ".quote" }])
-                  }
-                >
-                  Add navigation step
-                </button>
-                <button className="btn btn-white" disabled={busy || readOnly}>
-                  Save browser flow
-                </button>
-              </form>
-              {data.browserJobs.map((flow) => (
-                <article
-                  key={flow.id}
-                  className="card"
-                  style={{ ...card, marginTop: 12 }}
-                >
-                  <h3>{flow.name}</h3>
-                  <p style={{ margin: "10px 0", overflowWrap: "anywhere" }}>
-                    {flow.url} · {flow.status}
-                  </p>
-                  {flow.error && <p role="alert">{flow.error}</p>}
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button
-                      className="btn btn-white"
-                      disabled={busy || readOnly || flow.status === "running"}
-                      onClick={() =>
-                        void action(async () => {
-                          const result = await request(
-                            "browser-jobs/" + flow.id + "/run",
-                            "POST",
-                            {},
-                          );
-                          setMessage(
-                            result.dataset.items.length +
-                              " real browser records saved.",
-                          );
-                        })
-                      }
-                    >
-                      Run flow
-                    </button>
-                    {flow.datasetId && (
-                      <button
-                        className="btn btn-outline"
-                        onClick={() => onOpenDataset(flow.datasetId!)}
-                      >
-                        Open in Storage
-                      </button>
-                    )}
-                    <button
-                      className="btn btn-ghost"
-                      disabled={busy || readOnly || flow.status === "running"}
-                      onClick={() =>
-                        void action(async () => {
-                          await request("browser-jobs/" + flow.id, "DELETE");
-                        })
-                      }
-                    >
-                      Delete flow
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </>
+            <BrowserLab
+              flows={data.browserJobs}
+              installed={data.browser.installed}
+              onOpenDataset={onOpenDataset}
+              onRefresh={load}
+            />
           )}
           {section === "recipes" && (
             <form

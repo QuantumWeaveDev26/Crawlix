@@ -1,3 +1,20 @@
+# Browser forms and stronger Automation Lab - December 28, 2026
+
+Implemented free Playwright/Chromium form actions: fill, dropdown selection by value/label, check/uncheck, supported keys, explicit submit, exact URL wait and text assertion, alongside click/wait/scroll. The visual editor supports 30 ordered actions, action duplication/removal/reordering, saved-flow editing/duplication and persisted action progress/results. No raw source/JSON editor was added to the frontend.
+
+- Production TypeScript/Vite build and 62 unit tests passed.
+- Existing regression checks passed again: 57 API smoke checks, 17 controlled integration checks, 17 real browser/batch/recipe checks and 20 team-mode checks.
+- Fourteen real public form checks passed against HTTPbin and TestPages: actual entered values returned from POST endpoints, dropdowns by label/value, radio/check/uncheck, keyboard navigation, scrolling, URL waits, assertions, persisted results, edit/duplicate, submission-denial paths, post-submit failures, automatic scheduling, restart pausing and viewer write denials. Recipe/task schedules and Run now cannot bypass submission opt-in.
+- Actual app UI verified template loading, action duplicate/remove/reorder, add/key controls, saving, eight-action real submission, HTTP 200 action trace, Open in Storage, saved edit/repeat-save/cancel, flow duplication, paused-schedule creation and readable permission feedback. Both browser-downloaded CSV/JSON files matched the persisted form record field for field. The final narrow viewport had no page overflow and zero pre/code panels. No browser console errors were observed in these checks.
+
+Submission is deliberately explicit: approved exact destinations, only POST within a Submit step, one request per step, one to three submissions per run, 64 KB POST payload maximum, no automatic retry and no POST redirect replay. Ordinary click/Enter cannot send an unapproved POST. Failures after a sent request preserve the outcome warning and trace; they never create sample success. Submission schedules require an extra opt-in and pause on server restart for review. Read-only schedules retain catch-up behavior.
+
+Real tests used fictional values on purpose-built public echo/test services. They created no order, contacted no person and used no paid API. Test accounts/state remain isolated and excluded from Git. Hosting remains deferred; persistent login profiles, file upload automation, CAPTCHA solving, arbitrary browser scripts and distributed execution are not implemented by this release. Public services can still deny/rate-limit requests and such failures remain visible.
+
+Reproduce: npm run build, npm run test:unit, npm run test:smoke, npm run test:integrations, npm run test:automation:live, npm run test:team:live, npm run test:forms:live. Local evidence: outputs/browser-forms-verification.json and outputs/browser-forms-ui-verification.json. Usage and limits: [AUTOMATION.md](AUTOMATION.md). Public test services: [HTTPbin](https://httpbin.org/) and [TestPages form](https://testpages.eviltester.com/pages/forms/html-form/). Browser action semantics: [Playwright input documentation](https://playwright.dev/docs/input).
+
+---
+
 # Team permissions and persistence verification - December 28, 2026
 
 Remote hosting is deferred at the user's request. No server account, cloud service, paid provider or external invitation was activated. Implemented and verified locally: one shared team workspace with enforced owner/admin/developer/viewer roles, one-time owner setup, invitation-only enrollment, expiring/revocable sessions and scoped API keys, access audit, single-writer database lease, atomic flushed state writes, and private snapshot/restore.

@@ -1,3 +1,10 @@
+import {
+  validateWorkflow,
+  performWorkflow,
+  permitWrite,
+  endpoint,
+  jsonRecords,
+} from "./browser-workflow.mjs";
 import { chromium } from "playwright";
 import { lookup } from "node:dns/promises";
 import { isIP, BlockList } from "node:net";
@@ -59,7 +66,8 @@ export async function assertPublicBrowserUrl(raw, resolve = lookup) {
   return url.href;
 }
 export function validateBrowserInput(input = {}) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw fail("Browser settings must be an object.");
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw fail("Browser settings must be an object.");
   if (typeof input.url !== "string" || !input.url.trim())
     throw fail("Enter a public website URL.");
   const number = (key, fallback, max) => {
@@ -104,28 +112,16 @@ export function validateBrowserInput(input = {}) {
   });
   if (new Set(fields.map((f) => f.name)).size !== fields.length)
     throw fail("Extraction field names must be unique.");
-  if (
-    input.steps !== undefined &&
-    (!Array.isArray(input.steps) || input.steps.length > 10)
-  )
-    throw fail("Use at most ten browser steps.");
-  const steps = (input.steps || []).map((step) => {
-    if (!["click", "wait", "scroll"].includes(step?.action))
-      throw fail("Browser steps support click, wait or scroll only.");
-    const target = selector(step.target || "");
-    if (step.action !== "scroll" && !target)
-      throw fail("Click and wait steps require an element selector.");
-    return { action: step.action, target };
-  });
+  const workflow = validateWorkflow(input, selector);
   return {
     url: input.url.trim(),
     waitForSelector: selector(input.waitForSelector || ""),
     recordSelector: selector(input.recordSelector || ""),
     fields,
-    steps,
+    ...workflow,
     scrollPages: number("scrollPages", 0, 10),
     maxRecords: Math.max(1, number("maxRecords", 20, 100)),
-    timeoutMs: Math.max(1000, number("timeoutMs", 30000, 60000)),
+    timeoutMs: Math.max(1000, number("timeoutMs", 60000, 120000)),
   };
 }
 let active = 0;
@@ -137,11 +133,17 @@ export function browserCapabilities() {
     maxConcurrent: 2,
     mediaDownloads: false,
     authenticatedSessions: false,
+    persistentSessions: false,
+    formActions: true,
+    explicitSubmissionDestinations: true,
+    maxWorkflowSteps: 30,
   };
 }
-export async function runBrowser(input, log = () => {}) {
+export async function runBrowser(input, log = () => {}, options = {}) {
   const config = validateBrowserInput(input);
   await assertPublicBrowserUrl(config.url);
+  for (const destination of config.allowedSubmissionUrls)
+    await assertPublicBrowserUrl(destination);
   if (!browserCapabilities().installed)
     throw fail(
       "Install the free Chromium runtime with npm run browser:install.",
@@ -151,6 +153,14 @@ export async function runBrowser(input, log = () => {}) {
     throw fail("Two browser jobs are already running. Try again shortly.", 429);
   active++;
   let browser, context, timer;
+  const controls = {
+    current: null,
+    attempts: 0,
+    response: null,
+    blockedWrites: 0,
+  };
+  let workflow = { trace: [], submissions: [] };
+  let progressTrace = [];
   try {
     browser = await chromium.launch({ headless: true });
     context = await browser.newContext({
@@ -167,12 +177,46 @@ export async function runBrowser(input, log = () => {}) {
       const request = route.request();
       if (
         ++requests > 150 ||
-        !["GET", "HEAD"].includes(request.method()) ||
         ["image", "media", "font"].includes(request.resourceType())
       )
         return route.abort();
+      const method = request.method();
       try {
         await assertPublicBrowserUrl(request.url());
+        if (!["GET", "HEAD"].includes(method)) {
+          if (
+            !permitWrite(
+              config,
+              {
+                method,
+                url: request.url(),
+                bytes: request.postDataBuffer()?.length || 0,
+              },
+              controls,
+            )
+          ) {
+            controls.blockedWrites++;
+            return route.abort();
+          }
+          controls.current.used = true;
+          controls.current.request = request;
+          controls.attempts++;
+        } else if (
+          controls.current?.method === "GET" &&
+          !controls.current.used &&
+          request.isNavigationRequest()
+        ) {
+          const destination = new URL(controls.current.destination),
+            actual = new URL(request.url());
+          if (
+            destination.origin === actual.origin &&
+            destination.pathname === actual.pathname
+          ) {
+            controls.current.used = true;
+            controls.current.request = request;
+            controls.attempts++;
+          }
+        }
         await route.continue();
       } catch {
         await route.abort().catch(() => {});
@@ -180,6 +224,14 @@ export async function runBrowser(input, log = () => {}) {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(Math.min(15000, config.timeoutMs));
+    let mainResponse = null;
+    page.on("response", (response) => {
+      if (
+        response.request().isNavigationRequest() &&
+        response.frame() === page.mainFrame()
+      )
+        mainResponse = response;
+    });
     page.on("popup", (popup) => void popup.close());
     const response = await page.goto(config.url, {
       waitUntil: "domcontentloaded",
@@ -201,21 +253,43 @@ export async function runBrowser(input, log = () => {}) {
         .locator(config.waitForSelector)
         .first()
         .waitFor({ state: "visible" });
-    for (const step of config.steps) {
-      if (step.action === "click")
-        await page.locator(step.target).first().click();
-      else if (step.action === "wait")
-        await page.locator(step.target).first().waitFor({ state: "visible" });
-      else await page.evaluate(() => window.scrollBy(0, window.innerHeight));
-      log(`Completed browser ${step.action} step.`);
-    }
+    workflow = await performWorkflow({
+      page,
+      config,
+      controls,
+      log,
+      progress: (event) => {
+        progressTrace = event.trace;
+        options.onProgress?.(event);
+      },
+    });
     for (let i = 0; i < config.scrollPages; i++) {
       await page.evaluate(() => window.scrollBy(0, window.innerHeight));
       await page.waitForTimeout(250);
     }
     await assertPublicBrowserUrl(page.url());
-    const rows = await page.evaluate(
-      ({ recordSelector, fields, maxRecords }) => {
+    let rows;
+    if (config.responseJsonPath) {
+      const response = controls.response?.request().isNavigationRequest()
+        ? mainResponse
+        : controls.response || mainResponse;
+      if (!response || !/json/i.test(response.headers()["content-type"] || ""))
+        throw fail(
+          "JSON response extraction requires an actual JSON response.",
+          422,
+        );
+      const body = await response.body();
+      if (body.length > 2_000_000)
+        throw fail("JSON response exceeds 2 MB.", 413);
+      let parsed;
+      try {
+        parsed = JSON.parse(body.toString("utf8"));
+      } catch {
+        throw fail("The response was not valid JSON.", 422);
+      }
+      rows = jsonRecords(parsed, config.responseJsonPath, config.maxRecords);
+    } else
+      rows = await page.evaluate(({ recordSelector, fields, maxRecords }) => {
         const roots = recordSelector
           ? Array.from(document.querySelectorAll(recordSelector)).slice(
               0,
@@ -251,12 +325,14 @@ export async function runBrowser(input, log = () => {}) {
               .map((el) => el.href),
           };
         });
-      },
-      config,
-    );
+      }, config);
     const fetchedAt = new Date().toISOString();
     const items = rows.map((row) => ({
-      ...row,
+      ...(Object.keys(row).some((key) =>
+        ["url", "loadedUrl", "source", "fetchedAt"].includes(key),
+      )
+        ? { data: row }
+        : row),
       url: config.url,
       loadedUrl: page.url(),
       source: "public-playwright",
@@ -267,6 +343,13 @@ export async function runBrowser(input, log = () => {}) {
       items,
       provider: "Chromium / Playwright",
       mode: "live-public",
+      browserTrace: workflow.trace,
+      browserSummary: {
+        stepsCompleted: workflow.trace.length,
+        submissionAttempts: controls.attempts,
+        submissions: workflow.submissions,
+        blockedWrites: controls.blockedWrites,
+      },
       warnings: items.length
         ? []
         : [
@@ -274,9 +357,24 @@ export async function runBrowser(input, log = () => {}) {
           ],
     };
   } catch (error) {
-    throw error.status
+    const result = error.status
       ? error
       : fail(`Browser extraction failed: ${error.message.split("\n")[0]}`, 502);
+    if (controls.attempts && !error.submissionOccurred) {
+      result.message +=
+        " A submission request was sent; review the outcome before running again.";
+      result.submissionOccurred = true;
+    }
+    result.browserTrace ||= progressTrace;
+    result.browserSummary ||= {
+      stepsCompleted: progressTrace.filter(
+        (step) => step.status === "succeeded",
+      ).length,
+      submissionAttempts: controls.attempts,
+      submissions: workflow.submissions,
+      blockedWrites: controls.blockedWrites,
+    };
+    throw result;
   } finally {
     clearTimeout(timer);
     await context?.close().catch(() => {});

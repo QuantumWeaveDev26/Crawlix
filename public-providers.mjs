@@ -33,7 +33,7 @@ export function matchesSearchQuery(row, query) {
 }
 
 export const PUBLIC_PROVIDERS = [
-  { id: 'browser-crawler', source: 'Chromium / Playwright', capability: 'Render public JavaScript pages, wait for elements, scroll, navigate with selector clicks and extract selected fields. GET/HEAD only; no login sessions, private networks or media downloads.' },
+  { id: 'browser-crawler', source: 'Chromium / Playwright', capability: 'Render public JavaScript pages, fill forms, choose options, submit to explicitly approved destinations, assert results and extract real fields. Fresh browser sessions; no private networks or media downloads.' },
   { id: 'website-content-crawler', source: 'Public websites', capability: 'Same-site HTTP crawl with text, Markdown and metadata; up to 20 pages/run.' },
   { id: 'crawlee-open-starter', source: 'Public websites', capability: 'Same-site HTTP crawl. No browser execution or access-control bypass.' },
   { id: 'google-maps-scraper', source: 'OpenStreetMap', capability: 'Real public places, addresses, coordinates and available contact tags. Not Google Maps reviews.' },

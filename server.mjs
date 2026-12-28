@@ -1,3 +1,4 @@
+import { hasSubmission } from './browser-workflow.mjs';
 import lockfile from 'proper-lockfile';
 import { createTeamAccess } from './team-access.mjs';
 import http from 'node:http';
@@ -25,6 +26,7 @@ import {
   createCloudJob,
   processCloudJob,
   createBrowserJob,
+  updateBrowserJob,
   createCustomActor,
   getCloudOpsSnapshot,
   appendOpsLog,
@@ -485,7 +487,9 @@ async function executeRun(body, context = {}) {
   pendingSpend.set(usageDate, (pendingSpend.get(usageDate) || 0) + estCost);
   saveDb(db);
   try {
-    const result = await (actorId === 'browser-crawler' ? runBrowser(input, (message) => run.logs.push(`[INFO] ${message}`)) : publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`)));
+    if(actorId==='browser-crawler' && context.scheduleId && hasSubmission(input) && input.allowScheduledSubmissions!==true)throw providerError('This submission flow needs explicit scheduled-submission permission.',400);
+    const result = await (actorId === 'browser-crawler' ? runBrowser(input, (message) => run.logs.push(`[INFO] ${message}`),{onProgress:(event)=>{run.browserTrace=event.trace;run.browserSummary={submissionAttempts:event.submissionAttempts,submissions:event.submissions};const flow=db.browserJobs.find((flow)=>flow.id===context.browserJobId);if(flow){flow.runId=run.id;flow.lastTrace=event.trace;flow.lastSummary=run.browserSummary;}saveDb(db);}}) : publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`)));
+    if(result.browserTrace){run.browserTrace=result.browserTrace;run.browserSummary=result.browserSummary;}
     const datasetId = `ds_${crypto.randomBytes(4).toString('hex')}`;
     const completedAt = new Date().toISOString();
     Object.assign(run, { status: 'SUCCEEDED', datasetId, provider: result.provider, mode: result.mode, items: result.items.length, completedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
@@ -500,18 +504,28 @@ async function executeRun(body, context = {}) {
   } catch (error) {
     Object.assign(run, { status: 'FAILED', completedAt: new Date().toISOString(), duration: `${((Date.now() - started) / 1000).toFixed(2)}s`, error: error.message });
     run.logs.push(`[ERROR] ${error.message}`);
+    if(error.browserTrace){run.browserTrace=error.browserTrace;run.browserSummary=error.browserSummary;}
     saveDb(db);
     error.run = run;
     throw error;
   } finally { pendingSpend.set(usageDate, Math.max(0, (pendingSpend.get(usageDate) || 0) - estCost)); }
 }
 
+function browserInputForTarget(actorId,input,seen=new Set()) {
+  if(seen.has(actorId))return null;seen.add(actorId);
+  if(actorId==='browser-crawler')return input;
+  if(actorId?.startsWith('task:')){const task=db.tasks.find((task)=>actorId===`task:${task.id}`);return task?browserInputForTarget(task.actorId,task.input,seen):null;}
+  if(actorId?.startsWith('recipe:')){const recipe=db.customActors.find((recipe)=>actorId===`recipe:${recipe.id}`);return recipe?browserInputForTarget(recipe.actorId,input&&Object.keys(input).length?input:recipe.input,seen):null;}
+  return null;
+}
+function validateSubmissionSchedule(schedule){const input=browserInputForTarget(schedule.actorId,schedule.input);if(schedule.enabled && hasSubmission(input) && input.allowScheduledSubmissions!==true)throw providerError('Enable scheduled-submission permission in the browser flow input before enabling this schedule.',400);}
 // Legacy schedules had no saved input and never executed automatically. Pause
 // those once so turning on the engine cannot launch unspecified old demo jobs.
 for (const schedule of db.schedules) {
   if (!schedule.input) {
     Object.assign(schedule, { enabled: false, input: { url: 'https://example.com' }, timezone: 'UTC', nextRunAt: null, lastError: 'Legacy schedule paused: review and save its input before enabling.' });
   }
+  if(schedule.enabled && hasSubmission(browserInputForTarget(schedule.actorId,schedule.input))){schedule.enabled=false;schedule.nextRunAt=null;schedule.lastError='Submission schedule paused after restart. Review the last outcome and explicitly re-enable it.';}
   if (schedule.running) { schedule.running = false; schedule.lastStatus = 'INTERRUPTED'; schedule.lastError = 'Server restarted during a run. Check the last run before retrying.'; }
 }
 for (const run of db.runs) if (run.status === 'RUNNING') { run.status = 'FAILED'; run.error = 'Server restarted before completion'; run.logs.push('[ERROR] Server restarted before completion'); }
@@ -841,6 +855,7 @@ const server = http.createServer(async (req, res) => {
         cron: body.cron || '0 9 * * *', timezone: body.timezone || 'UTC', actorId: body.actorId || 'website-content-crawler',
         actor: body.actor || 'crawlix/website-content-crawler', input: body.input ?? { url: 'https://example.com' }, enabled: body.enabled === true, lastRun: null, running: false });
       if (!isScheduleTarget(schedule.actorId)) throw providerError('Unknown schedule Actor or import.', 400);
+      validateSubmissionSchedule(schedule);
       db.schedules.unshift(schedule); saveDb(db);
       return sendJson(res, 201, schedule);
     }
@@ -859,6 +874,7 @@ const server = http.createServer(async (req, res) => {
       const next = validateSchedule({ ...schedule, ...fields });
       if (!isScheduleTarget(next.actorId)) throw providerError('Unknown schedule Actor or import.', 400);
       if (!schedule.running) next.lastError = null;
+      validateSubmissionSchedule(next);
       Object.assign(schedule, next); saveDb(db);
       return sendJson(res, 200, schedule);
     }
@@ -959,7 +975,9 @@ const server = http.createServer(async (req, res) => {
       if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'PATCH') { const job = db.cloudJobs.find((row)=>row.id===id); if(!job) throw providerError('Batch not found.',404); const body=await readBody(req); if(body.action==='pause') { if(job.status==='running') job.pauseRequested=true; else if(job.status==='queued') job.status='paused'; } else if(body.action==='resume') {if(job.status==='running') throw providerError('Wait for the batch to pause.',409); if(!['paused','failed','partial'].includes(job.status)) throw providerError('This batch cannot be resumed.',409); for(const entry of job.entries) if(entry.status==='failed') {entry.status='pending';entry.attempts=0;} job.status='queued'; job.pauseRequested=false;} else throw providerError('Use pause or resume.',400); saveDb(db); return sendJson(res,200,job); }
       if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'DELETE') { const job=db.cloudJobs.find((row)=>row.id===id); if(!job) throw providerError('Batch not found.',404); if(job.status==='running') throw providerError('Pause the batch before deleting.',409); db.cloudJobs=db.cloudJobs.filter((row)=>row.id!==id); saveDb(db); return sendJson(res,200,{deleted:id}); }
       if(pathname==='/api/enterprise/browser-jobs' && method==='POST') {const body=await readBody(req); if(!isAllowedPublicUrl(body.url)) throw providerError('Use a public website URL.',400); const job=createBrowserJob(db,body); saveDb(db); return sendJson(res,201,job);}
-      if(/^\/api\/enterprise\/browser-jobs\/[^/]+\/run$/.test(pathname) && method==='POST') {const job=db.browserJobs.find((row)=>row.id===id); if(!job) throw providerError('Browser flow not found.',404); if(job.status==='running') throw providerError('This flow is already running.',409); job.status='running';job.datasetId=null;job.error=null;saveDb(db);try {const result=await executeRun({actorId:'browser-crawler',actorName:job.name,input:job,useLiveCrawl:true});job.status='completed';job.datasetId=result.dataset.id;job.runId=result.run.id;job.lastRunAt=new Date().toISOString();appendOpsLog(db,'info','browser',`${job.name}: ${result.dataset.items.length} real records saved.`);saveDb(db);return sendJson(res,200,{job,...result});}catch(error){job.status='failed';job.error=error.message;saveDb(db);throw error;}}
+      if(/^\/api\/enterprise\/browser-jobs\/[^/]+$/.test(pathname) && method==='PATCH'){const job=updateBrowserJob(db,id,await readBody(req));saveDb(db);return sendJson(res,200,job);}
+      if(/^\/api\/enterprise\/browser-jobs\/[^/]+\/duplicate$/.test(pathname) && method==='POST'){const source=db.browserJobs.find((row)=>row.id===id);if(!source)throw providerError('Browser flow not found.',404);const job=createBrowserJob(db,{...source,name:source.name+' copy'});saveDb(db);return sendJson(res,201,job);}
+      if(/^\/api\/enterprise\/browser-jobs\/[^/]+\/run$/.test(pathname) && method==='POST') {const job=db.browserJobs.find((row)=>row.id===id); if(!job) throw providerError('Browser flow not found.',404); if(job.status==='running') throw providerError('This flow is already running.',409); job.status='running';job.datasetId=null;job.error=null;job.lastTrace=[];job.lastSummary=null;saveDb(db);try {const result=await executeRun({actorId:'browser-crawler',actorName:job.name,input:job,useLiveCrawl:true},{browserJobId:job.id});job.lastTrace=result.run.browserTrace||[];job.lastSummary=result.run.browserSummary||null;job.status='completed';job.datasetId=result.dataset.id;job.runId=result.run.id;job.lastRunAt=new Date().toISOString();appendOpsLog(db,'info','browser',`${job.name}: ${result.dataset.items.length} real records saved.`);saveDb(db);return sendJson(res,200,{job,...result});}catch(error){job.status='failed';job.error=error.message;job.lastTrace=error.browserTrace||error.run?.browserTrace||job.lastTrace;job.lastSummary=error.browserSummary||error.run?.browserSummary||job.lastSummary;saveDb(db);throw error;}}
       if(/^\/api\/enterprise\/browser-jobs\/[^/]+$/.test(pathname) && method==='DELETE') {const job=db.browserJobs.find((row)=>row.id===id);if(!job) throw providerError('Browser flow not found.',404);if(job.status==='running') throw providerError('Wait for the flow to finish.',409);db.browserJobs=db.browserJobs.filter((row)=>row.id!==id);saveDb(db);return sendJson(res,200,{deleted:id});}
       if(pathname==='/api/enterprise/custom-actors' && method==='POST') {const body=await readBody(req);if(!PUBLIC_PROVIDERS.some((row)=>row.id===body.actorId) && !integrationProviderForActor(body.actorId)) throw providerError('Choose a supported public source.',400);const actor=createCustomActor(db,body);saveDb(db);return sendJson(res,201,actor);}
       if(/^\/api\/enterprise\/custom-actors\/[^/]+\/run$/.test(pathname) && method==='POST') return sendJson(res,200,await runRecipe(id));
