@@ -1,3 +1,5 @@
+import { useAccess } from '../access';
+import { apiFetch as fetch } from '../api';
 import { SourceFields, readableValue } from './SourceFields';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Play, Copy, Check, Download, ShieldCheck, Zap, Terminal, Table, Code2, Coins, SlidersHorizontal } from 'lucide-react';
@@ -30,6 +32,7 @@ function formatFieldLabel(key: string): string {
 }
 
 export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunLogged }) => {
+  const access=useAccess();
   const activeRequest = useRef<AbortController | null>(null);
   const [tab, setTab] = useState<'input' | 'output' | 'mcp'>('input');
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
@@ -320,7 +323,7 @@ export const ActorDrawer: React.FC<ActorDrawerProps> = ({ actor, onClose, onRunL
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             Results save automatically to Storage
           </div>
-          <button className="btn btn-white" onClick={handleRun} disabled={running}>
+          <button className="btn btn-white" onClick={handleRun} disabled={running || !access.permissions.includes('execute')}>
             <Play size={14} fill="currentColor" />
             {running ? 'Running...' : 'Run Now'}
           </button>

@@ -1,3 +1,5 @@
+import lockfile from 'proper-lockfile';
+import { createTeamAccess } from './team-access.mjs';
 import http from 'node:http';
 import { cleanWorkspaceSeeds } from './workspace-cleanup.mjs';
 import { deduplicateRows, compareRows, validateTask } from './monitoring.mjs';
@@ -37,6 +39,11 @@ const DIST_DIR = path.join(__dirname, 'dist');
 const DB_PATH = process.env.CRAWLIX_DB_PATH || path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT || process.env.API_PORT || 5174);
 const HOST = process.env.HOST || '127.0.0.1';
+const ACCESS_MODE = process.env.CRAWLIX_AUTH_MODE || (process.env.NODE_ENV === 'production' ? 'team' : 'local');
+if(ACCESS_MODE === 'local' && !['127.0.0.1','localhost','::1'].includes(HOST)) throw new Error('Local mode only binds to loopback. Enable CRAWLIX_AUTH_MODE=team before exposing the server.');
+let releaseDatabaseLock;
+if(ACCESS_MODE === 'team') { fs.mkdirSync(path.dirname(DB_PATH),{recursive:true,mode:0o700}); releaseDatabaseLock=await lockfile.lock(DB_PATH,{realpath:false,stale:10000,update:2000,retries:{retries:15,factor:1,minTimeout:1000,maxTimeout:1000}}); }
+process.on('exit',()=>{if(releaseDatabaseLock){try{lockfile.unlockSync(DB_PATH,{realpath:false});}catch{}}});
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -56,7 +63,7 @@ const DEFAULT_DB = {
 };
 
 function loadDb() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
   if (!fs.existsSync(DB_PATH)) {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     fs.writeFileSync(DB_PATH, JSON.stringify(DEFAULT_DB, null, 2));
@@ -70,15 +77,17 @@ function loadDb() {
 }
 
 function saveDb(db) {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
   const temporary = `${DB_PATH}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  fs.writeFileSync(temporary, JSON.stringify(db, null, 2));
+  const descriptor=fs.openSync(temporary,'w',0o600);
+  try { fs.writeFileSync(descriptor,JSON.stringify(db,null,2)); fs.fsyncSync(descriptor); } finally {fs.closeSync(descriptor);}
   fs.renameSync(temporary, DB_PATH);
 }
 
 function readBody(req) {
-  return new Promise((resolve, reject) => {
+  if(req.crawlixBody) return req.crawlixBody;
+  req.crawlixBody = new Promise((resolve, reject) => {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
@@ -87,19 +96,24 @@ function readBody(req) {
     req.on('end', () => {
       if (!data) return resolve({});
       try {
-        resolve(JSON.parse(data));
+        const parsed=JSON.parse(data);if(!parsed || typeof parsed!=='object' || Array.isArray(parsed)){reject(Object.assign(new Error('Request body must be an object.'),{status:400}));return;}resolve(parsed);
       } catch {
         reject(new Error('Invalid JSON body'));
       }
     });
     req.on('error', reject);
   });
+  return req.crawlixBody;
 }
 
+function trustedOrigin(req){if(!req.headers.origin)return true;try{if(new URL(req.headers.origin).host===req.headers.host)return true;}catch{}return (process.env.CRAWLIX_ALLOWED_ORIGINS || '').split(',').map((origin)=>origin.trim()).includes(req.headers.origin);}
+function corsHeaders(req){if(ACCESS_MODE==='local')return {'Access-Control-Allow-Origin':'*'};const origin=req?.headers?.origin;return origin && (process.env.CRAWLIX_ALLOWED_ORIGINS || '').split(',').map((value)=>value.trim()).includes(origin)?{'Access-Control-Allow-Origin':origin,Vary:'Origin'}:{};}
 function sendJson(res, status, payload) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
+    ...corsHeaders(res.req),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization'
   });
@@ -358,6 +372,8 @@ async function searchWebLive(query, maxResults = 8) {
 }
 
 const db = cleanWorkspaceSeeds(loadDb());
+if(ACCESS_MODE==='local' && db.access?.members?.some((member)=>member.role==='owner' && member.status==='active')) throw new Error('This team-protected database requires CRAWLIX_AUTH_MODE=team. Local mode cannot bypass team permissions.');
+const teamAccess=createTeamAccess({db,persist:()=>saveDb(db),mode:ACCESS_MODE,setupPath:DB_PATH+'.setup-token'});
 recoverLocalJobs(db);
 for(const actor of db.customActors) if(actor.running){actor.running=false;actor.lastStatus='INTERRUPTED';actor.lastError='Server restarted during recipe execution.';}
 db.tasks ||= []; db.alerts ||= []; db.comparisons ||= [];
@@ -535,8 +551,11 @@ const server = http.createServer(async (req, res) => {
   const pathname = parsedUrl.pathname;
 
   if (method === 'OPTIONS') {
+    if(teamAccess.enabled && !trustedOrigin(req))return sendJson(res,403,{error:'This browser origin is not allowed.'});
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
+      ...corsHeaders(req),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization'
     });
@@ -544,6 +563,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+
+    if (pathname === '/api/health' && method === 'GET' && teamAccess.enabled) return sendJson(res,200,{ok:true,mode:'team',setupRequired:teamAccess.setupRequired()});
+    if(teamAccess.enabled && !trustedOrigin(req))throw providerError('This browser origin is not allowed.',403);
+    if(await teamAccess.handle(req,res,pathname,method,readBody,sendJson))return;
+    const principal=await teamAccess.authorize(req,pathname,method,readBody);
 
     if (pathname === '/api/health' && method === 'GET') {
       const capabilities = await getRunnerCapabilities();
@@ -625,7 +649,8 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/bootstrap' && method === 'GET') {
       return sendJson(res, 200, {
         settings: db.settings,
-        tokens: db.tokens,
+        tokens: teamAccess.enabled ? [] : db.tokens,
+        access: {mode:ACCESS_MODE,...(principal ? {user:teamAccess.describe(principal),permissions:principal.permissions} : {})},
         runs: db.runs,
         datasets: Object.values(db.datasets),
         kvStore: db.kvStore,
@@ -637,33 +662,15 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/settings' && method === 'PATCH') {
       const body = await readBody(req);
       if (typeof body.dailyCapUsd === 'number') db.settings.dailyCapUsd = Math.max(1, Math.min(1000, body.dailyCapUsd));
-      if (body.user && typeof body.user === 'object') db.settings.user = { ...db.settings.user, ...body.user };
+      if (!teamAccess.enabled && body.user && typeof body.user === 'object') db.settings.user = { ...db.settings.user, ...body.user };
       saveDb(db);
       return sendJson(res, 200, db.settings);
     }
 
-    // API Tokens
-    if (pathname === '/api/tokens' && method === 'GET') return sendJson(res, 200, db.tokens);
-    if (pathname === '/api/tokens' && method === 'POST') {
-      const body = await readBody(req);
-      const token = {
-        id: `tok_${crypto.randomBytes(4).toString('hex')}`,
-        label: body.label || 'Custom API Token',
-        value: `crx_api_${crypto.randomBytes(12).toString('hex')}`,
-        createdAt: new Date().toISOString()
-      };
-      db.tokens.unshift(token);
-      saveDb(db);
-      return sendJson(res, 201, token);
-    }
-    if (pathname.startsWith('/api/tokens/') && method === 'DELETE') {
-      const id = pathname.split('/').pop();
-      db.tokens = db.tokens.filter((t) => t.id !== id);
-      saveDb(db);
-      return sendJson(res, 200, { deleted: id });
-    }
+    // API keys are enforced and managed by team-access.mjs. Local mode has no key enforcement.
+    if (pathname.startsWith('/api/tokens')) return sendJson(res,501,{error:'API keys require team mode. No unenforced placeholder token was created.'});
 
-    // Runs: real live URL crawl when URLs provided, else fallback realistic run
+    // Runs: live providers only; sample execution is rejected.
     if (pathname === '/api/runs' && method === 'GET') return sendJson(res, 200, db.runs);
     if (pathname === '/api/runs' && method === 'POST') {
       return sendJson(res, 201, await executeRun(await readBody(req)));
@@ -946,7 +953,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/enterprise/')) {
       ensureEnterpriseState(db);
       const id = pathname.split('/')[4];
-      if (pathname === '/api/enterprise/overview' && method === 'GET') return sendJson(res, 200, { cloudJobs: db.cloudJobs, browserJobs: db.browserJobs, customActors: db.customActors.filter((actor) => actor.runtime === 'source-recipe'), ops: getCloudOpsSnapshot(db), browser: browserCapabilities(), capabilities: { cloudHosting: false, proxyRouting: false, arbitraryCodeExecution: false, teamPermissions: false, localRecipeLibrary: true } });
+      if (pathname === '/api/enterprise/overview' && method === 'GET') return sendJson(res, 200, { cloudJobs: db.cloudJobs, browserJobs: db.browserJobs, customActors: db.customActors.filter((actor) => actor.runtime === 'source-recipe'), ops: getCloudOpsSnapshot(db), browser: browserCapabilities(), capabilities: { cloudHosting: false, proxyRouting: false, arbitraryCodeExecution: false, teamPermissions: teamAccess.enabled, localRecipeLibrary: true } });
       if (pathname === '/api/enterprise/jobs' && method === 'POST') { const body = await readBody(req); if(!Array.isArray(body?.urls)) throw providerError('Supply an array of public website URLs.',400); for (const url of body.urls) if (!isAllowedPublicUrl(url)) throw providerError('Use public website URLs.',400); const job = createCloudJob(db, body); saveDb(db); if (body.runNow) await processCloudJob(db,job.id,executeBatchUrl,saveDb); return sendJson(res,201,job); }
       if (/^\/api\/enterprise\/jobs\/[^/]+\/run$/.test(pathname) && method === 'POST') return sendJson(res,200,await processCloudJob(db,id,executeBatchUrl,saveDb));
       if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'PATCH') { const job = db.cloudJobs.find((row)=>row.id===id); if(!job) throw providerError('Batch not found.',404); const body=await readBody(req); if(body.action==='pause') { if(job.status==='running') job.pauseRequested=true; else if(job.status==='queued') job.status='paused'; } else if(body.action==='resume') {if(job.status==='running') throw providerError('Wait for the batch to pause.',409); if(!['paused','failed','partial'].includes(job.status)) throw providerError('This batch cannot be resumed.',409); for(const entry of job.entries) if(entry.status==='failed') {entry.status='pending';entry.attempts=0;} job.status='queued'; job.pauseRequested=false;} else throw providerError('Use pause or resume.',400); saveDb(db); return sendJson(res,200,job); }

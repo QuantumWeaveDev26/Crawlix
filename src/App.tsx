@@ -1,3 +1,5 @@
+import { AccessContext } from './access';
+import { apiFetch as fetch } from './api';
 import { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -31,6 +33,12 @@ export function App() {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [apiOnline, setApiOnline] = useState(false);
+  const [accessInfo,setAccessInfo]=useState({mode:'local',teamEnabled:false,setupRequired:false});
+  const [permissions,setPermissions]=useState<string[]>([]);
+  const [accessMessage,setAccessMessage]=useState('');
+  const [accessReady,setAccessReady]=useState(false);
+  useEffect(()=>{void fetch('/api/auth/status').then((response)=>response.ok?response.json():null).then((value)=>{if(value)setAccessInfo(value);}).catch(()=>{}).finally(()=>setAccessReady(true));},[]);
+  useEffect(()=>{const expired=()=>{localStorage.removeItem('Crawlix2_session');setCurrentUser(null);setRuns([]);setDatasets([]);setSchedules([]);setKvStore({});setTokens([]);setPermissions([]);setAccessMessage('Sign in again. Your session expired or access was revoked.');};const notice=(event:Event)=>setAccessMessage((event as CustomEvent).detail);window.addEventListener('crawlix-auth-expired',expired);window.addEventListener('crawlix-access-message',notice);return()=>{window.removeEventListener('crawlix-auth-expired',expired);window.removeEventListener('crawlix-access-message',notice);};},[]);
 
   const [runs, setRuns] = useState<ConsoleRun[]>([]);
   const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
@@ -80,10 +88,12 @@ export function App() {
       inFlight = true;
       try {
         const response = await fetch('/api/bootstrap');
+        if(response.status===401){if(active){setApiOnline(true);setCurrentUser(null);setRuns([]);setDatasets([]);setSchedules([]);}return;}
         if (!response.ok) throw new Error('API unavailable');
         const data = await response.json();
         if (!active) return;
         setApiOnline(true);
+        if(data.access?.mode==='team'){setAccessInfo((previous)=>({...previous,mode:'team',teamEnabled:true,setupRequired:false}));if(data.access.user)setCurrentUser(data.access.user);setPermissions(data.access.permissions || []);}
         if (Array.isArray(data.runs)) setRuns(data.runs);
         if (Array.isArray(data.datasets)) setDatasets(data.datasets);
         if (Array.isArray(data.schedules)) setSchedules(data.schedules);
@@ -145,14 +155,14 @@ export function App() {
     if (saved) {
       fetch('/api/auth/me', { headers: { Authorization: `Bearer ${saved}` } })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { if (d?.user) setCurrentUser(d.user); })
+        .then((d) => { if (d?.user) {setCurrentUser(d.user);setPermissions(d.permissions || d.user.permissions || []);} })
         .catch(() => {});
     }
   }, []);
 
   const handleAuthSuccess = (user: AuthUser, token: string) => {
     localStorage.setItem('Crawlix2_session', token);
-    setCurrentUser(user);
+    setCurrentUser(user);setPermissions(user.permissions || []);setAccessInfo((previous)=>({...previous,setupRequired:false}));setAccessMessage('');
     setRoute('console');
   };
 
@@ -162,10 +172,11 @@ export function App() {
       await fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${saved}` } }).catch(() => {});
       localStorage.removeItem('Crawlix2_session');
     }
-    setCurrentUser(null);
+    setCurrentUser(null);setPermissions([]);setRuns([]);setDatasets([]);setSchedules([]);setKvStore({});setTokens([]);setSelectedActor(null);
   };
 
   return (
+    <AccessContext.Provider value={{team:accessInfo.teamEnabled,role:currentUser?.role,userId:currentUser?.id,permissions:accessInfo.teamEnabled?permissions:['read','execute','edit','settings','team','keys','export']}}>
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#000' }}>
       <Navbar
         route={route}
@@ -176,6 +187,7 @@ export function App() {
         onLogout={handleLogout}
       />
 
+      {accessMessage&&<div role="status" className="card" style={{padding:14,margin:16}}>{accessMessage}<button className="btn btn-ghost btn-sm" onClick={()=>setAccessMessage('')}>Dismiss</button></div>}
       <div style={{ flex: 1 }}>
         {route === 'home' && (
           <HomeView
@@ -192,7 +204,9 @@ export function App() {
         {route === 'pricing' && <PricingView onNavigate={setRoute} />}
         {route === 'docs' && <DocsLegalView mode="docs" onNavigate={setRoute} />}
         {route === 'legal' && <DocsLegalView mode="legal" onNavigate={setRoute} />}
-        {route === 'console' && (
+        {route === 'console' && !accessReady && <p style={{padding:24}}>Loading workspace access...</p>}
+        {route === 'console' && accessReady && accessInfo.teamEnabled && !currentUser && <section className="container" style={{padding:'60px 24px'}}><h1>{accessInfo.setupRequired?'Set up your team workspace':'Sign in to your workspace'}</h1><p style={{margin:'16px 0',lineHeight:1.8}}>{accessInfo.setupRequired?'The first owner needs the one-time setup code from the server data folder. No account is selected automatically.':'Workspace data and actions require an active team account. An administrator can provide an invitation code.'}</p><button className="btn btn-white" onClick={()=>{setAuthMode(accessInfo.setupRequired?'register':'login');setAuthOpen(true);}}>{accessInfo.setupRequired?'Set up owner account':'Sign in'}</button></section>}
+        {route === 'console' && accessReady && (!accessInfo.teamEnabled || currentUser) && (
           <ConsoleView
             runs={runs}
             datasets={datasets}
@@ -232,10 +246,13 @@ export function App() {
       <AuthModal
         open={authOpen}
         initialMode={authMode}
+        teamEnabled={accessInfo.teamEnabled}
+        setupRequired={accessInfo.setupRequired}
         onClose={() => setAuthOpen(false)}
         onAuthSuccess={handleAuthSuccess}
       />
     </div>
+    </AccessContext.Provider>
   );
 }
 

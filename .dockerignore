@@ -3,3 +3,10 @@ dist
 data
 .env
 .git
+
+.env.*
+outputs
+*.log
+*.private-backup.json
+
+*.setup-token

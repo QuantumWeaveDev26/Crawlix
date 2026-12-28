@@ -71,7 +71,7 @@ Sample execution (`useLiveCrawl:false` or supplied fallback output) is rejected 
 ## Tests and verification
 
 - `npm run build`: TypeScript and production Vite build.
-- `npm run test:unit`: 47 scheduler/adapter/monitoring/cleanup/execution tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
+- `npm run test:unit`: 58 scheduler/adapter/monitoring/cleanup/execution/access tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
 - `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
 - `npm run test:integrations`: 17 checks for production pages/bundles, error routes, nested database creation, MCP provider discovery, webhook payload/status/failure handling through a controlled local HTTP receiver, and explicit unsupported-integration errors. No third-party notification is sent.
 - `npm run test:smoke`: 57 isolated API regression checks on port 5185.
@@ -93,7 +93,7 @@ TikTok, Instagram and YouTube channel schedules were created in the UI and compl
 
 ## Integration boundaries and latest audit
 
-The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. GitHub public data and public Google Sheets imports are available in Free Integrations. Remote OAuth, account-based Slack/Zapier/n8n destinations, private Google data and GitHub writes still require account setup. The shared local workspace does not enforce API tokens or provide multi-user isolation. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
+The HTTP API, local MCP tool endpoint, automatic scheduler, public providers and dataset exports are implemented. Client setup snippets use the actual local endpoint and supported tool names. GitHub public data and public Google Sheets imports are available in Free Integrations. Remote OAuth, account-based Slack/Zapier/n8n destinations, private Google data and GitHub writes still require account setup. Local mode has no API-key enforcement; team mode enforces roles and scoped keys for one shared workspace. Separate customer workspaces are not implemented. Stripe processing, proxy execution and container actor execution remain unavailable; configuring a credential does not implement them.
 
 The latest local audit passed the build, 38 unit tests, 56 API checks, 17 integration checks, all 13 live provider cases and browser navigation/export checks. Webhook delivery was tested with a controlled local receiver; an actual MCP SDK client now also passes discovery, import and saved-dataset lookup. Branded third-party client apps were not tested. See ignored local outputs/full-app-verification.json for detailed evidence. The Docker/Render configuration uses an explicit deployment HOST binding; Docker startup and remote deployment were not executed in this audit.
 
@@ -166,11 +166,27 @@ Open **Console -> Automation Lab**. [AUTOMATION.md](AUTOMATION.md) documents the
 - **Batch jobs:** 1-100 unique public website URLs, up to four simultaneous HTTP requests across batch workers, bounded retries, pause/resume, durable per-URL progress and combined datasets. Queued/in-flight read jobs resume after restart; completed records are retained.
 - **Browser extraction:** free Playwright Chromium renders JavaScript pages. Wait for elements, scroll, perform selector-based navigation and extract selected text/attributes. Results use normal storage, monitoring, scheduling and exports. Install the runtime with `npm run browser:install` after `npm ci`. Linux machines also need Playwright system dependencies; the Dockerfile includes their installation.
 - **Actor recipes:** save an existing source and its settings, run it, list/unlist it in the local library, create saved monitoring tasks and schedule it. Recipes cannot execute arbitrary uploaded programs. Listing does not publish to an internet marketplace.
-- **Operations:** real worker counts, per-URL results, job activity and a workspace data export. The export excludes account hashes, sessions, API tokens, proxy profiles and webhook destinations, and disables schedules in the exported copy. User-supplied values inside collected data/KV/settings are not automatically classified or redacted. Restore is not implemented.
+- **Operations:** real worker counts, per-URL results, job activity and a workspace data export. The export excludes account hashes, sessions, API tokens, proxy profiles and webhook destinations, and disables schedules in the exported copy. User-supplied values inside collected data/KV/settings are not automatically classified or redacted. Frontend export restore is not implemented; the private host snapshot/restore tool is documented below.
 - **Lossless exports:** CSV serializes nested arrays/objects independently of the readable on-screen formatting. JSON retains the complete records.
 
-The source catalog now contains 13 adapters. Existing legacy custom-code, proxy and team configuration is retained locally but is not presented as executable infrastructure. Unsupported proxy provisioning, team invitations/roles and arbitrary code requests return explicit unavailable errors.
+The source catalog now contains 13 adapters. Existing legacy custom-code, proxy and team configuration is retained locally but is not presented as executable infrastructure. Proxy provisioning and arbitrary user-code execution return explicit unavailable errors. Team invitations/roles are implemented in team mode as described below.
 
 Tests: `npm run test:automation:live` runs 17 actual-network execution checks, including Chromium navigation, Sheets recipes, schedules, restart recovery and honest failures. Local browser/download evidence is in ignored `outputs/automation-browser-verification.json`.
 
 The Render Blueprint now chooses a free Docker service and the Dockerfile installs Chromium. These are deployment templates, not a completed deployment or an always-on guarantee. Render's free web services can sleep and lose local filesystem changes; do not rely on them for durable local JSON storage or uninterrupted schedules. See [Render free-service limits](https://render.com/docs/free), [Docker runtime](https://render.com/docs/docker), and [Playwright installation](https://playwright.dev/docs/browsers). No hosting account, paid proxy network or other paid provider was activated. Multi-user isolation and containerized user programs remain separate work.
+
+
+## Team mode and persistent hosting preparation
+
+Hosting deployment is deferred at the user's request. The app now supports **one shared team workspace** with server-enforced owner/admin/developer/viewer roles. It is not a multi-tenant SaaS with separate customer databases. [TEAM-AND-HOSTING.md](TEAM-AND-HOSTING.md) covers owner setup, invitation acceptance, API/MCP keys, role rules, deployment and private recovery snapshots.
+
+- Set `CRAWLIX_AUTH_MODE=team`. Production defaults to team mode. Local mode is available only on a loopback bind address.
+- The first owner must supply the one-time code generated at `<CRAWLIX_DB_PATH>.setup-token`. Existing legacy accounts are not silently promoted. The code file is removed after successful setup.
+- Team registration requires a matching email-bound invitation. No email service is required or invoked: share the single-use, seven-day invitation code privately.
+- Sessions expire after eight hours. API keys are scoped to viewer/developer and expire within 1-90 days. Session/key digests are stored instead of raw tokens. Permission changes apply on the next request; revoking a member invalidates their sessions and keys.
+- Team administration and key management require an account session; API keys cannot grant team access or mint other keys. Viewers may download saved results but cannot execute or mutate jobs, including through MCP.
+- Team databases have a single-writer filesystem lease. State is written atomically with a flushed temporary file. The Docker Compose template mounts persistent data and restarts the process; the Linux systemd service provides another free self-hosted option.
+
+Run `npm run test:team:live` for 20 real end-to-end checks: public website/Sheets data, all four roles, MCP SDK key use, scheduling, revocation, process restart, locking and private backup/restore. The unit suite now has 58 tests. No hosting service or external member invitation was activated.
+
+The existing free Render preview is not an always-on or durable hosting solution for this local JSON database. Use the prepared persistent-volume deployment on a machine you control when ready. Docker/systemd templates were reviewed but not executed on this Windows machine, where Docker is unavailable.

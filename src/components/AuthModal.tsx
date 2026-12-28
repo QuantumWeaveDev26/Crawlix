@@ -1,3 +1,4 @@
+import { apiFetch as fetch } from '../api';
 import React, { useState, useEffect } from 'react';
 import { X, Lock, Mail, User, ShieldCheck } from 'lucide-react';
 
@@ -7,27 +8,32 @@ export interface AuthUser {
   email: string;
   plan: string;
   creditsUsd: number;
+  role?: string;
+  permissions?: string[];
 }
 
 interface AuthModalProps {
   open: boolean;
   initialMode?: 'login' | 'register';
+  teamEnabled?: boolean;
+  setupRequired?: boolean;
   onClose: () => void;
   onAuthSuccess: (user: AuthUser, token: string) => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ open, initialMode = 'login', onClose, onAuthSuccess }) => {
+export const AuthModal: React.FC<AuthModalProps> = ({ open, initialMode = 'login', teamEnabled=false, setupRequired=false, onClose, onAuthSuccess }) => {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [accessCode,setAccessCode]=useState('');
 
   useEffect(() => {
     if (open) {
       setMode(initialMode);
-      setError('');
+      setError('');setPassword('');setAccessCode('');
     }
   }, [open, initialMode]);
 
@@ -46,11 +52,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, initialMode = 'login
     setError('');
     setLoading(true);
     try {
-      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
+      const endpoint = mode === 'login' ? '/api/auth/login' : setupRequired ? '/api/auth/setup' : '/api/auth/register';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password })
+        body: JSON.stringify({ name, email, password, ...(teamEnabled?setupRequired?{setupToken:accessCode}:{inviteToken:accessCode}:{}) })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Authentication failed');
@@ -112,20 +118,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, initialMode = 'login
             Password
             <div style={{ position: 'relative' }}>
               <Lock size={15} color="var(--text-muted)" style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)' }} />
-              <input required minLength={6} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimum 6 characters" className="input" style={{ width: '100%', paddingLeft: 34 }} />
+              <input autoComplete={mode==='register'?'new-password':'current-password'} required minLength={mode==='register' && teamEnabled?12:6} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode==='register' && teamEnabled?'Minimum 12 characters':'Your password'} className="input" style={{ width: '100%', paddingLeft: 34 }} />
             </div>
           </label>
 
+          {mode==='register' && teamEnabled && <label style={{display:'grid',gap:6}}>{setupRequired?'Server setup code':'Invitation code'}<input className="input" type="password" value={accessCode} onChange={(event)=>setAccessCode(event.target.value)} required autoComplete="off"/></label>}
           {error && <div style={{ color: '#f87171', fontSize: 12.5 }}>{error}</div>}
 
           <button type="submit" className="btn btn-white" disabled={loading} style={{ marginTop: 4 }}>
-            {loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create free account'}
+            {loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : setupRequired?'Create owner account':teamEnabled?'Join workspace':'Create free account'}
           </button>
         </form>
 
         <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>
-            <ShieldCheck size={13} color="#4ade80" /> Encrypted password protection & secure sessions
+            <ShieldCheck size={13} color="#4ade80" /> Salted password hashes and expiring team sessions
           </div>
           <button
             className="btn btn-ghost btn-sm"

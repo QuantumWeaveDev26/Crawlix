@@ -11,5 +11,5 @@ services:
         value: 24
       - key: NODE_ENV
         value: production
-      - key: SESSION_SECRET
+      - key: CRAWLIX_SETUP_TOKEN
         generateValue: true

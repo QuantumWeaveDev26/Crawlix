@@ -1,3 +1,6 @@
+import { TeamView } from './TeamView';
+import { useAccess } from '../access';
+import { apiFetch as fetch } from '../api';
 import { datasetCsv } from '../data/dataset-export';
 import { readableValue } from './SourceFields';
 import React, { useState, useEffect } from 'react';
@@ -58,7 +61,7 @@ interface ConsoleViewProps {
   onDatasetSaved: (dataset: DatasetRecord) => void;
 }
 
-type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations' | 'monitoring' | 'enterprise';
+type ConsoleTab = 'runs' | 'pipeline' | 'storage' | 'mcp' | 'proxies' | 'schedules' | 'providers' | 'integrations' | 'monitoring' | 'enterprise' | 'team';
 
 function formatDatasetValue(value: unknown): string {
   if (value == null) return '';
@@ -69,6 +72,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   runs, datasets, kvStore, tokens, schedules, dailyCap, apiOnline,
   onRunActor, onDeleteRun, onKvChange, onTokensChange, onSchedulesChange, onDailyCapChange, onTriggerRun, onRunLogged, onDatasetSaved
 }) => {
+  const access=useAccess();
   const [actionMessage, setActionMessage] = useState('');
   const performAction = async (action: () => Promise<void>) => {
     setActionMessage('');
@@ -84,7 +88,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   };
   const readTab = (): ConsoleTab => {
     const value = new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') as ConsoleTab;
-    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations', 'monitoring', 'enterprise'].includes(value) ? value : 'runs';
+    return ['runs', 'pipeline', 'storage', 'mcp', 'proxies', 'schedules', 'providers', 'integrations', 'monitoring', 'enterprise', 'team'].includes(value) ? value : 'runs';
   };
   const [tab, setTabState] = useState<ConsoleTab>(readTab);
   const setTab = (value: ConsoleTab) => {
@@ -112,7 +116,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
       .then((r) => (r.ok ? r.json() : []))
       .then((items) => { if (Array.isArray(items)) setQueueUrls(items); })
       .catch(() => {});
-    fetch('/api/webhooks')
+    if(access.permissions.includes('settings')) fetch('/api/webhooks')
       .then((r) => (r.ok ? r.json() : []))
       .then((hooks) => { if (Array.isArray(hooks)) setWebhooks(hooks); })
       .catch(() => {});
@@ -125,7 +129,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
       .catch(() => {});
   }, []);
   useEffect(() => {
-    if (tab !== 'schedules') return;
+    if (tab !== 'schedules' || !access.permissions.includes('settings')) return;
     let active = true;
     const refresh = () => fetch('/api/webhooks').then((response) => {
       if (!response.ok) throw new Error('Webhook status unavailable');
@@ -279,6 +283,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     { key: 'providers', label: 'Live Public Sources', icon: <Zap size={16} /> },
     { key: 'enterprise', label: 'Automation Lab', icon: <Shield size={16} />, badge: 'New' },
     { key: 'proxies', label: 'Proxy & Unblocker', icon: <Shield size={16} /> },
+    { key: 'team', label: 'Team & access', icon: <Shield size={16} /> },
     { key: 'schedules', label: 'Schedules & Hooks', icon: <Clock size={16} /> }
   ];
 
@@ -326,6 +331,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
       </aside>
 
       <main style={{ flex: 1, padding: '28px 32px', overflowX: 'hidden' }}>
+        {access.team && <p style={{fontSize:13,color:'var(--text-secondary)',marginBottom:18}}>Team role: <strong>{access.role}</strong>{access.role==='viewer'?' — read-only access to saved data and downloads.':''}</p>}
         {actionMessage && <div role="status" className="card" style={{ padding: 12, marginBottom: 16 }}>{actionMessage}</div>}
         {tab === 'runs' && (
           <div>
@@ -758,7 +764,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
         {tab === 'mcp' && (
           <div>
             <h1 style={{ fontSize: 24, fontWeight: 600, marginBottom: 6 }}>AI & MCP Hub</h1>
-            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginBottom: 24 }}>Connect local MCP clients and set an estimated run budget. This shared local build does not enforce API tokens.</p>
+            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginBottom: 24 }}>Connect local MCP clients and set an estimated run budget. Team mode enforces scoped API keys and account roles.</p>
             <div className="runs-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16, marginBottom: 16 }}>
               <div className="card" style={{ padding: 20, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 14 }}>
@@ -784,10 +790,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
               </div>
             </div>
 
-            <div className="card" style={{ padding: 20 }}><h2 style={{ fontSize: 16 }}>Local MCP access</h2><p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 10 }}>The local MCP endpoint has no token enforcement or remote OAuth. Use Test tools/list to verify the running endpoint. Account isolation and remote access controls are not implemented.</p></div>
+            <div className="card" style={{ padding: 20 }}><h2 style={{ fontSize: 16 }}>Local MCP access</h2><p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 10 }}>Team mode requires an active session or scoped API key for MCP. Manage keys in Team & access. Remote OAuth and separate customer workspaces are not implemented.</p></div>
           </div>
         )}
 
+        {tab === 'team' && <TeamView />}
         {tab === 'enterprise' && <EnterpriseView onOpenDataset={(id) => { void fetch(`/api/datasets/${id}`).then(async (response) => { if (!response.ok) throw new Error('Dataset unavailable'); const dataset = await response.json(); onDatasetSaved(dataset); setSelectedDsId(id); setTab('storage'); }).catch((error) => window.alert(error.message)); }} />}
         {tab === 'proxies' && (
           <div>

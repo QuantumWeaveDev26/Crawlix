@@ -32,3 +32,8 @@ dist-ssr
 /LOCAL-AUDIT.md
 *.pem
 *.key
+
+# Private recovery snapshots include account hashes and must never be published.
+*.private-backup.json
+
+*.setup-token

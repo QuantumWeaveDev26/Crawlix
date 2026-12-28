@@ -1,3 +1,20 @@
+# Team permissions and persistence verification - December 28, 2026
+
+Remote hosting is deferred at the user's request. No server account, cloud service, paid provider or external invitation was activated. Implemented and verified locally: one shared team workspace with enforced owner/admin/developer/viewer roles, one-time owner setup, invitation-only enrollment, expiring/revocable sessions and scoped API keys, access audit, single-writer database lease, atomic flushed state writes, and private snapshot/restore.
+
+- Production build and 58 unit tests passed.
+- Existing 57 API regression checks and 17 controlled integration checks passed in loopback local mode.
+- Twenty real team-mode end-to-end checks passed: anonymous denial, owner setup, email-bound invitations, role boundaries, real website and 30-row public Sheets imports, actual scoped-key MCP SDK, automatic execution, origin restrictions, locking, immediate role/revocation changes, authenticated restart persistence, logout and private snapshot restore.
+- Browser verified sign-in/logout as separate viewer/developer/owner test accounts; viewer-only access and disabled batch execution; real developer batch completion and exact Open in Storage; owner-only member/key controls. Four viewer/developer CSV/JSON downloads matched persisted records field for field. The checked team page fit a narrow viewport without source-code panels. No browser console errors observed during these completed checks.
+- Regression follow-up: all 13 existing live public-provider cases, 17 automation cases, public GitHub/Sheets imports with the actual MCP SDK, scheduled-import recovery and 12 live monitoring checks passed again after the access changes. No paid APIs or sample fallback were used.
+- Test-only accounts and verification data are isolated from the normal workspace and excluded from Git. No real user account was promoted or granted access automatically.
+
+Deployment preparation: deploy/compose.yaml (persistent volume, loopback listener and process restart policy) and deploy/crawlix.service (systemd supervision). Docker/systemd execution and public HTTPS hosting were not performed on this Windows machine. Single shared workspace authorization is implemented; separate customer workspaces, SSO, owner transfer and password-reset email are not. Other proxy/container/marketplace infrastructure remains as documented in the earlier release.
+
+Reproduce with npm run test:unit, npm run test:smoke, npm run test:integrations and npm run test:team:live. Local evidence: outputs/team-verification.json and outputs/team-browser-verification.json. Setup, exact permissions and hosting/recovery instructions: [TEAM-AND-HOSTING.md](TEAM-AND-HOSTING.md).
+
+---
+
 # Latest execution verification - December 28, 2026
 
 Local production build verified on Windows / Node 22.14. No remote deployment was performed. The earlier sections below are historical records, not a claim that cloud/account/container features are implemented.

@@ -1,3 +1,4 @@
+import { apiFetch as fetch } from '../api';
 import React, { useState, useEffect } from 'react';
 import { BookOpen, Terminal, Zap, ShieldCheck, Copy, Check, Activity } from 'lucide-react';
 import type { RouteKey } from '../data/catalog';

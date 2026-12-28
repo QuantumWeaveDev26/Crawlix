@@ -1,3 +1,4 @@
+import { apiFetch as fetch } from '../api';
 import { useEffect, useState } from 'react';
 import { ACTORS } from '../data/catalog';
 import type { Actor } from '../data/catalog';

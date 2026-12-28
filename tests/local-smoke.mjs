@@ -24,8 +24,8 @@ try {
  for(const planId of ['free','starter','scale','business']){r=await req('/api/billing/checkout','POST',{planId});check('paid plan is unavailable '+planId,()=>assert.equal(r.status,501));}
  r=await req('/api/billing/checkout','POST',{planId:'unknown'});check('unknown plan error',()=>assert.equal(r.status,400));
  r=await req('/api/settings','PATCH',{dailyCapUsd:30});check('save settings',()=>assert.equal(r.data.dailyCapUsd,30));
- r=await req('/api/tokens','POST',{label:'Disposable audit token'});const tokenId=r.data.id;check('generate token',()=>assert.equal(r.status,201));
- r=await req('/api/tokens/'+tokenId,'DELETE');check('revoke token',()=>assert.equal(r.status,200));
+ r=await req('/api/tokens','POST',{label:'Disposable audit token'});check('local mode refuses unenforced token creation',()=>assert.equal(r.status,501));
+ r=await req('/api/tokens/legacy','DELETE');check('local token management requires team mode',()=>assert.equal(r.status,501));
  r=await req('/api/kv-store','POST',{key:'AUDIT/key',value:'{"nested":true}'});check('save KV',()=>assert.equal(r.data['AUDIT/key'],'{"nested":true}'));
  r=await req('/api/kv-store/'+encodeURIComponent('AUDIT/key'),'DELETE');check('delete encoded KV key',()=>assert.equal(r.data['AUDIT/key'],undefined));
  r=await req('/api/kv-store','POST',{key:'  ',value:'invalid'});check('blank KV rejected',()=>assert.equal(r.status,400));

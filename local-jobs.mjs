@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { validateBrowserInput } from "./browser-runner.mjs";
 const fail = (message, status = 400) =>
   Object.assign(new Error(message), { status });
-export const ROLES = [];
+export const ROLES = ["owner", "admin", "developer", "viewer"];
 export const LIMITS = Object.freeze({
   maxConcurrency: 4,
   maxPagesPerJob: 100,

@@ -1,0 +1,35 @@
+services:
+  crawlix:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8080
+      CRAWLIX_AUTH_MODE: team
+      CRAWLIX_DB_PATH: /app/data/db.json
+      SCHEDULER_ENABLED: "1"
+      BATCH_WORKER_ENABLED: "1"
+    volumes:
+      - crawlix-data:/app/data
+    shm_size: 1gb
+    stop_grace_period: 45s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+volumes:
+  crawlix-data:

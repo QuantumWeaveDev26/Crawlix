@@ -1,3 +1,5 @@
+import { useAccess } from '../access';
+import { apiFetch as fetch } from '../api';
 import { useEffect, useState } from "react";
 import { ACTORS } from "../data/catalog";
 import { SourceFields } from "./SourceFields";
@@ -70,6 +72,7 @@ export function EnterpriseView({
 }: {
   onOpenDataset: (id: string) => void;
 }) {
+  const access=useAccess();const readOnly=!access.permissions.includes('edit');
   const [section, setSection] = useState("batches");
   const [data, setData] = useState<State | null>(null);
   const [message, setMessage] = useState("");
@@ -290,7 +293,7 @@ export function EnterpriseView({
                   Up to 100 unique URLs. Progress survives restart; completed
                   pages are retained. Pausing lets current requests finish.
                 </p>
-                <button className="btn btn-white" disabled={busy}>
+                <button className="btn btn-white" disabled={busy || readOnly}>
                   Queue batch
                 </button>
               </form>
@@ -310,7 +313,7 @@ export function EnterpriseView({
                     {["queued", "running"].includes(job.status) ? (
                       <button
                         className="btn btn-outline"
-                        disabled={busy}
+                        disabled={busy || readOnly}
                         onClick={() =>
                           void action(async () => {
                             await request("jobs/" + job.id, "PATCH", {
@@ -325,7 +328,7 @@ export function EnterpriseView({
                       ["paused", "failed", "partial"].includes(job.status) && (
                         <button
                           className="btn btn-outline"
-                          disabled={busy}
+                          disabled={busy || readOnly}
                           onClick={() =>
                             void action(async () => {
                               await request("jobs/" + job.id, "PATCH", {
@@ -348,7 +351,7 @@ export function EnterpriseView({
                     )}
                     <button
                       className="btn btn-ghost"
-                      disabled={busy || job.status === "running"}
+                      disabled={busy || readOnly || job.status === "running"}
                       onClick={() =>
                         void action(async () => {
                           await request("jobs/" + job.id, "DELETE");
@@ -477,7 +480,7 @@ export function EnterpriseView({
                 >
                   Add navigation step
                 </button>
-                <button className="btn btn-white" disabled={busy}>
+                <button className="btn btn-white" disabled={busy || readOnly}>
                   Save browser flow
                 </button>
               </form>
@@ -495,7 +498,7 @@ export function EnterpriseView({
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button
                       className="btn btn-white"
-                      disabled={busy || flow.status === "running"}
+                      disabled={busy || readOnly || flow.status === "running"}
                       onClick={() =>
                         void action(async () => {
                           const result = await request(
@@ -522,7 +525,7 @@ export function EnterpriseView({
                     )}
                     <button
                       className="btn btn-ghost"
-                      disabled={busy || flow.status === "running"}
+                      disabled={busy || readOnly || flow.status === "running"}
                       onClick={() =>
                         void action(async () => {
                           await request("browser-jobs/" + flow.id, "DELETE");
@@ -593,7 +596,7 @@ export function EnterpriseView({
                 </select>
               </label>
               <SourceFields value={recipeInput} onChange={setRecipeInput} />
-              <button className="btn btn-white" disabled={busy}>
+              <button className="btn btn-white" disabled={busy || readOnly}>
                 Save recipe
               </button>
             </form>
@@ -624,7 +627,7 @@ export function EnterpriseView({
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button
                       className="btn btn-white"
-                      disabled={busy}
+                      disabled={busy || readOnly}
                       onClick={() =>
                         void action(async () => {
                           const result = await request(
@@ -643,7 +646,7 @@ export function EnterpriseView({
                     </button>
                     <button
                       className="btn btn-outline"
-                      disabled={busy}
+                      disabled={busy || readOnly}
                       onClick={() =>
                         void action(async () => {
                           await schedule(
@@ -658,7 +661,7 @@ export function EnterpriseView({
                     </button>
                     <button
                       className="btn btn-outline"
-                      disabled={busy}
+                      disabled={busy || readOnly}
                       onClick={() =>
                         void action(async () => {
                           await request("custom-actors/" + recipe.id, "PATCH", {
@@ -679,7 +682,7 @@ export function EnterpriseView({
                     )}
                     <button
                       className="btn btn-ghost"
-                      disabled={busy}
+                      disabled={busy || readOnly}
                       onClick={() =>
                         void action(async () => {
                           await request("custom-actors/" + recipe.id, "DELETE");
@@ -721,7 +724,7 @@ export function EnterpriseView({
               <button
                 className="btn btn-outline"
                 style={{ margin: "16px 0" }}
-                disabled={busy}
+                disabled={busy || readOnly}
                 onClick={() => void action(backup)}
               >
                 Download workspace export
@@ -749,9 +752,9 @@ export function EnterpriseView({
                 <h3>Requires additional infrastructure</h3>
                 <p style={{ lineHeight: 1.8, marginTop: 10 }}>
                   Always-on cloud hosting, supplied proxy networks, arbitrary
-                  container programs and enforced multi-user roles are not
-                  enabled. Free local collection does not activate or bill an
-                  external provider.
+                  container programs and separate customer workspaces are not
+                  enabled. Team roles are enforced in team mode. Free local
+                  collection does not activate or bill an external provider.
                 </p>
               </div>
             </>

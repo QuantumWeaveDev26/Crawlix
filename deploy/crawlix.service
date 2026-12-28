@@ -1,0 +1,32 @@
+[Unit]
+Description=Crawlix team workspace
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=crawlix
+Group=crawlix
+WorkingDirectory=/opt/crawlix
+Environment=NODE_ENV=production
+Environment=CRAWLIX_AUTH_MODE=team
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+Environment=CRAWLIX_DB_PATH=/var/lib/crawlix/db.json
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/crawlix/.browsers
+EnvironmentFile=-/etc/crawlix.env
+StateDirectory=crawlix
+StateDirectoryMode=0700
+ExecStart=/usr/bin/node /opt/crawlix/server.mjs
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=45s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/crawlix
+
+[Install]
+WantedBy=multi-user.target

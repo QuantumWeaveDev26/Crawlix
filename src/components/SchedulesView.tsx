@@ -1,3 +1,5 @@
+import { useAccess } from '../access';
+import { apiFetch as fetch } from '../api';
 import { SourceFields, readableValue } from './SourceFields';
 import { useState, useEffect } from 'react';
 import { ACTORS } from '../data/catalog';
@@ -19,6 +21,7 @@ const SCHEDULE_TARGETS = [
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString() : '—';
 
 export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset }: Props) {
+  const access=useAccess();const readOnly=!access.permissions.includes('edit');
   const [savedTasks, setSavedTasks] = useState<{ id: string; name: string; input: Record<string, unknown> }[]>([]);
   useEffect(() => { let active = true; fetch('/api/tasks').then((r) => r.json()).then((tasks) => { if (active && Array.isArray(tasks)) setSavedTasks(tasks); }).catch(() => {}); return () => { active = false; }; }, []);
   const [recipes,setRecipes]=useState<{id:string;name:string;input:Record<string,unknown>}[]>([]);
@@ -77,7 +80,7 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{[['Every 15 minutes', '*/15 * * * *'], ['Hourly', '0 * * * *'], ['Daily at 9', '0 9 * * *']].map(([label, value]) => <button key={value} type="button" className="btn btn-outline btn-sm" onClick={() => setCron(value)}>{label}</button>)}</div>
       <SourceFields value={JSON.parse(input)} onChange={(value) => setInput(JSON.stringify(value))} />
       <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />Enable automatic execution</label>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn btn-white" disabled={busy !== null} type="submit">{busy === 'save' ? 'Saving…' : 'Save schedule'}</button>{editId && <button className="btn btn-outline" type="button" onClick={() => { setEditId(null); setMessage('Edit cancelled.'); }}>Cancel edit</button>}<button className="btn btn-outline" type="button" disabled={busy !== null} onClick={() => void action('refresh', refresh)}>Refresh schedules</button></div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn btn-white" disabled={busy !== null || readOnly} type="submit">{busy === 'save' ? 'Saving…' : 'Save schedule'}</button>{editId && <button className="btn btn-outline" type="button" onClick={() => { setEditId(null); setMessage('Edit cancelled.'); }}>Cancel edit</button>}<button className="btn btn-outline" type="button" disabled={busy !== null || readOnly} onClick={() => void action('refresh', refresh)}>Refresh schedules</button></div>
     </form>
     <div style={{ display: 'grid', gap: 12 }}>{schedules.map((schedule) => <article key={schedule.id} className="card" style={{ padding: 18 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between' }}>
@@ -90,10 +93,10 @@ export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset 
       <details style={{ margin: '12px 0', fontSize: 12 }}><summary>Saved input</summary><p style={{ lineHeight: 1.8, overflowWrap: 'anywhere' }}>{readableValue(schedule.input || {})}</p></details>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {schedule.lastStatus === 'SUCCEEDED' && schedule.lastDatasetId && <button className="btn btn-outline btn-sm" onClick={() => onOpenDataset(schedule.lastDatasetId!)}>Open in Storage</button>}
-        <button className="btn btn-white btn-sm" disabled={busy !== null || schedule.running} onClick={() => void action(schedule.id, async () => { const result = await request(`/api/schedules/${schedule.id}/run`, 'POST', {}); onRunLogged?.(result.run, result.dataset); await refresh(); setMessage(`Saved ${result.dataset.items.length} live records from ${result.run.provider}.`); })}>Run now</button>
-        <button className="btn btn-outline btn-sm" disabled={busy !== null} onClick={() => void action(schedule.id, async () => { await request(`/api/schedules/${schedule.id}`, 'PATCH', { enabled: !schedule.enabled }); await refresh(); })}>{schedule.enabled ? 'Pause' : 'Enable'}</button>
-        <button className="btn btn-outline btn-sm" disabled={schedule.running} onClick={() => edit(schedule)}>Edit</button>
-        <button className="btn btn-ghost btn-sm" disabled={busy !== null || schedule.running} onClick={() => void action(schedule.id, async () => { await request(`/api/schedules/${schedule.id}`, 'DELETE'); if (editId === schedule.id) setEditId(null); await refresh(); })}>Delete schedule</button>
+        <button className="btn btn-white btn-sm" disabled={busy !== null || readOnly || schedule.running} onClick={() => void action(schedule.id, async () => { const result = await request(`/api/schedules/${schedule.id}/run`, 'POST', {}); onRunLogged?.(result.run, result.dataset); await refresh(); setMessage(`Saved ${result.dataset.items.length} live records from ${result.run.provider}.`); })}>Run now</button>
+        <button className="btn btn-outline btn-sm" disabled={busy !== null || readOnly} onClick={() => void action(schedule.id, async () => { await request(`/api/schedules/${schedule.id}`, 'PATCH', { enabled: !schedule.enabled }); await refresh(); })}>{schedule.enabled ? 'Pause' : 'Enable'}</button>
+        <button className="btn btn-outline btn-sm" disabled={readOnly || schedule.running} onClick={() => edit(schedule)}>Edit</button>
+        <button className="btn btn-ghost btn-sm" disabled={busy !== null || readOnly || schedule.running} onClick={() => void action(schedule.id, async () => { await request(`/api/schedules/${schedule.id}`, 'DELETE'); if (editId === schedule.id) setEditId(null); await refresh(); })}>Delete schedule</button>
       </div>
     </article>)}</div>
   </section>;

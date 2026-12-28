@@ -1,3 +1,5 @@
+import { useAccess } from '../access';
+import { apiFetch as fetch } from '../api';
 import { useState } from 'react';
 import type { ConsoleRun } from '../data/catalog';
 import type { DatasetRecord } from './ActorDrawer';
@@ -7,6 +9,7 @@ export function IntegrationsView({ onRunLogged, onOpenDataset }: {
   onOpenDataset: (id: string) => void;
 }) {
   const [provider, setProvider] = useState('github');
+  const access=useAccess();
   const [repository, setRepository] = useState('QuantumWeaveDev26/Crawlix');
   const [resource, setResource] = useState('commits');
   const [sheetUrl, setSheetUrl] = useState('');
@@ -26,16 +29,16 @@ export function IntegrationsView({ onRunLogged, onOpenDataset }: {
       } catch (err) { setError(err instanceof Error ? err.message : 'Import failed'); }
       finally { setBusy(false); }
     }}>
-      <label>Integration<select className="input" style={{ width: '100%', marginTop: 6 }} disabled={busy} value={provider} onChange={(e) => { setProvider(e.target.value); setResult(null); setError(''); }}><option value="github">GitHub public repositories</option><option value="google-sheets">Google Sheets public CSV</option></select></label>
+      <label>Integration<select className="input" style={{ width: '100%', marginTop: 6 }} disabled={busy || !access.permissions.includes('execute')} value={provider} onChange={(e) => { setProvider(e.target.value); setResult(null); setError(''); }}><option value="github">GitHub public repositories</option><option value="google-sheets">Google Sheets public CSV</option></select></label>
       {provider === 'github' ? <>
-        <label>Repository<input className="input" style={{ width: '100%', marginTop: 6 }} value={repository} onChange={(e) => setRepository(e.target.value)} required disabled={busy} placeholder="owner/repository" /></label>
-        <label>Resource<select className="input" style={{ width: '100%', marginTop: 6 }} value={resource} onChange={(e) => setResource(e.target.value)} disabled={busy}>{['repository', 'commits', 'issues', 'releases'].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+        <label>Repository<input className="input" style={{ width: '100%', marginTop: 6 }} value={repository} onChange={(e) => setRepository(e.target.value)} required disabled={busy || !access.permissions.includes('execute')} placeholder="owner/repository" /></label>
+        <label>Resource<select className="input" style={{ width: '100%', marginTop: 6 }} value={resource} onChange={(e) => setResource(e.target.value)} disabled={busy || !access.permissions.includes('execute')}>{['repository', 'commits', 'issues', 'releases'].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
         <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Reads the first API page, up to 20 records. Issues exclude pull requests. Empty repositories or releases stay empty; GitHub public rate limits apply.</p>
       </> : <>
-        <label>Public Google Sheets URL<input className="input" style={{ width: '100%', marginTop: 6 }} value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)} required disabled={busy} placeholder="https://docs.google.com/spreadsheets/d/.../edit#gid=0" /></label>
+        <label>Public Google Sheets URL<input className="input" style={{ width: '100%', marginTop: 6 }} value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)} required disabled={busy || !access.permissions.includes('execute')} placeholder="https://docs.google.com/spreadsheets/d/.../edit#gid=0" /></label>
         <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Use an existing public or published sheet; no sharing settings are changed. The first row supplies unique column names. Imports preserve cell text, up to 1,000 rows and 2 MB. Private sheets are unavailable without account setup.</p>
       </>}
-      <button className="btn btn-white" disabled={busy} type="submit">{busy ? 'Importing real data…' : 'Import public data'}</button>
+      <button className="btn btn-white" disabled={busy || !access.permissions.includes('execute')} type="submit">{busy ? 'Importing real data…' : 'Import public data'}</button>
       {error && <p role="alert" style={{ color: '#f87171', overflowWrap: 'anywhere' }}>{error}</p>}
     </form>
     {result && <div className="card" role="status" style={{ padding: 20, marginTop: 18 }}>
