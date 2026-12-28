@@ -1,10 +1,9 @@
 services:
   - type: web
     name: crawlix
-    runtime: node
-    plan: starter
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
     envVars:
       - key: HOST
         value: 0.0.0.0

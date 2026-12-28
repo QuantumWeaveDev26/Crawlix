@@ -1,3 +1,31 @@
+# Latest execution verification - December 28, 2026
+
+Local production build verified on Windows / Node 22.14. No remote deployment was performed. The earlier sections below are historical records, not a claim that cloud/account/container features are implemented.
+
+| Current check | Result |
+| --- | --- |
+| Production TypeScript/Vite build | Passed |
+| Unit tests | 47 passed |
+| API regression checks | 57 passed |
+| Controlled HTTP/integration checks | 17 passed |
+| Existing real public-provider cases | All 13 passed |
+| New real browser/batch/recipe execution checks | 17 passed |
+| Public GitHub / Sheets imports and real MCP SDK | Passed |
+| Scheduled public imports / restart and recovery | Passed |
+| Live monitoring checks | 12 passed |
+
+New functionality: durable background batches with global four-request concurrency, deduplication of URL inputs, retry/pause/resume/restart progress; actual Chromium/Playwright extraction and selector navigation; executable source recipes integrated with saved tasks and schedules; local recipe listing; real worker/activity counts; account-credential-excluding data export.
+
+The browser workflow extracted ten actual JavaScript-rendered records from Quotes to Scrape. Navigation to page two changed the observed data. Public Google Sheets recipes imported 30 rows and ran through manual execution, monitoring and automatic schedules. A two-URL public batch completed automatically after a process restart. A real DNS failure remained a visible failure alongside retained successful results. Private browser targets were rejected; no matches stayed empty. Tests used free public reads without paid APIs or sample fallback.
+
+Browser checks on the latest preview verified queueing and automatic completion; browser-flow save/run/navigation to Storage; recipe creation/run/local listing/paused-schedule creation; automatic recipe execution and pause; operational export; field remove-all/add recovery. Eight downloaded CSV/JSON files (batch 2 rows, browser 10, recipe 30, scheduled recipe 30) matched the stored values field for field. The comparison caught and fixed nested-value CSV flattening; exports now retain objects/arrays independently of readable UI formatting. The workspace export excludes account hashes/sessions/tokens and contains paused schedule copies. Verification schedules were paused afterward. No browser console errors were observed in the completed workflows. Mobile checks at 390 by 844 confirmed no horizontal page overflow after fixing the navigation breakpoint and stacking the console layout; the viewport was restored.
+
+The old Cloud Platform configuration-only screens have been replaced by Automation Lab. Unsupported proxy provisioning, team permissions and arbitrary uploaded programs return explicit unavailable errors. Existing legacy configuration remains stored; it is not represented as functioning infrastructure. Recipe listing is local only. Account isolation, actual proxy networks, commercial marketplace, arbitrary user containers, automatic restore and always-on cloud hosting remain pending. The Docker/Render files were updated for free browser-capable preview setup, but were not built/deployed in this audit.
+
+Detailed local evidence (excluded from Git): outputs/automation-verification.json, outputs/automation-browser-verification.json and the existing provider/import/monitoring reports. Reproduce with npm run test:automation:live. Usage and exact limits: [AUTOMATION.md](AUTOMATION.md).
+
+---
+
 # Crawlix verification report
 
 Latest local verification: December 25, 2026. No remote deployment was performed.

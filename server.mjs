@@ -23,13 +23,12 @@ import {
   createCloudJob,
   processCloudJob,
   createBrowserJob,
-  createProxyProfile,
   createCustomActor,
-  addTeamMember,
   getCloudOpsSnapshot,
   appendOpsLog,
-  ROLES
-} from './cloud-enterprise.mjs';
+  recoverLocalJobs, workspaceExport
+} from './local-jobs.mjs';
+import { runBrowser, browserCapabilities } from './browser-runner.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 if (fs.existsSync(path.join(__dirname, '.env'))) process.loadEnvFile(path.join(__dirname, '.env'));
@@ -359,6 +358,8 @@ async function searchWebLive(query, maxResults = 8) {
 }
 
 const db = cleanWorkspaceSeeds(loadDb());
+recoverLocalJobs(db);
+for(const actor of db.customActors) if(actor.running){actor.running=false;actor.lastStatus='INTERRUPTED';actor.lastError='Server restarted during recipe execution.';}
 db.tasks ||= []; db.alerts ||= []; db.comparisons ||= [];
 for (const task of db.tasks) if (task.running) { task.running = false; task.lastStatus = 'INTERRUPTED'; task.lastError = 'Server restarted during this task.'; }
 function alertTask(task, kind, message, extra = {}) {
@@ -441,6 +442,7 @@ async function dispatchWebhooks(run, datasetId) {
 }
 
 async function executeRun(body, context = {}) {
+  if (typeof body.actorId === 'string' && body.actorId.startsWith('recipe:')) return runRecipe(body.actorId.slice(7), body.input, context);
   if (body.useLiveCrawl === false || body.fallbackOutput !== undefined) throw providerError('Sample execution is not supported. Use a live public source.', 400);
   const input = body.input ?? {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw providerError('Actor input must be a JSON object.', 400);
@@ -467,7 +469,7 @@ async function executeRun(body, context = {}) {
   pendingSpend.set(usageDate, (pendingSpend.get(usageDate) || 0) + estCost);
   saveDb(db);
   try {
-    const result = await publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`));
+    const result = await (actorId === 'browser-crawler' ? runBrowser(input, (message) => run.logs.push(`[INFO] ${message}`)) : publicProviders.execute(actorId, input, (message) => run.logs.push(`[INFO] ${message}`)));
     const datasetId = `ds_${crypto.randomBytes(4).toString('hex')}`;
     const completedAt = new Date().toISOString();
     Object.assign(run, { status: 'SUCCEEDED', datasetId, provider: result.provider, mode: result.mode, items: result.items.length, completedAt, duration: `${((Date.now() - started) / 1000).toFixed(2)}s` });
@@ -499,7 +501,7 @@ for (const schedule of db.schedules) {
 for (const run of db.runs) if (run.status === 'RUNNING') { run.status = 'FAILED'; run.error = 'Server restarted before completion'; run.logs.push('[ERROR] Server restarted before completion'); }
 saveDb(db);
 const integrationProviderForActor = (actorId) => FREE_INTEGRATIONS.find((row) => `integration-${row.id}` === actorId)?.id;
-const isScheduleTarget = (actorId) => PUBLIC_PROVIDERS.some((row) => row.id === actorId) || Boolean(integrationProviderForActor(actorId)) || db.tasks.some((task) => actorId === `task:${task.id}`);
+const isScheduleTarget = (actorId) => db.customActors.some((actor) => actor.runtime === 'source-recipe' && actorId === `recipe:${actor.id}`) || PUBLIC_PROVIDERS.some((row) => row.id === actorId) || Boolean(integrationProviderForActor(actorId)) || db.tasks.some((task) => actorId === `task:${task.id}`);
 const scheduler = createScheduler({ getSchedules: () => db.schedules,
   persist: () => saveDb(db),
   execute: (schedule) => {
@@ -512,6 +514,20 @@ const scheduler = createScheduler({ getSchedules: () => db.schedules,
     return provider ? importPublicData(provider, schedule.input, { scheduleId: schedule.id, name: schedule.name })
       : executeRun({ actorId: schedule.actorId, actorName: schedule.name, actorSlug: schedule.actor, input: schedule.input, useLiveCrawl: true, estCost: 0 }, { scheduleId: schedule.id });
   } });
+
+async function runRecipe(id, override, context={}) {
+  const actor=db.customActors.find((row)=>row.id===id && row.runtime==='source-recipe');
+  if(!actor)throw providerError('Recipe not found.',404);
+  if(actor.running)throw providerError('This recipe is already running.',409);
+  const input=override && Object.keys(override).length ? structuredClone(override) : structuredClone(actor.input);
+  actor.running=true;actor.lastDatasetId=null;actor.lastStatus='RUNNING';saveDb(db);
+  try {const provider=integrationProviderForActor(actor.actorId);const result=provider ? await importPublicData(provider,input,{...context,name:actor.name}) : await executeRun({actorId:actor.actorId,actorName:actor.name,input,useLiveCrawl:true},context);actor.runsCount++;actor.lastDatasetId=result.dataset.id;actor.lastStatus='SUCCEEDED';actor.lastError=null;appendOpsLog(db,'info','recipe',`${actor.name}: ${result.dataset.items.length} real records saved.`);return result;}
+  catch(error){actor.lastStatus='FAILED';actor.lastError=error.message;throw error;}
+  finally{actor.running=false;saveDb(db);}
+}
+const executeBatchUrl=(url)=>executeRun({actorId:'website-content-crawler',input:{url,maxCrawlPages:1},useLiveCrawl:true});
+let batchTimer;
+function tickBatches(){for(const job of db.cloudJobs.filter((row)=>row.status==='queued').slice(0,2))void processCloudJob(db,job.id,executeBatchUrl,saveDb).catch((error)=>{if(error.status!==429&&error.status!==409){job.status='paused';job.error=error.message;saveDb(db);}});}
 
 const server = http.createServer(async (req, res) => {
   const method = req.method || 'GET';
@@ -926,112 +942,25 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { jsonrpc: '2.0', id: body.id ?? 1, error: { code: -32601, message: 'Method not found' } });
     }
 
-    // Enterprise Cloud Platform APIs (Jobs, Browser, Proxies, Custom Actors, Marketplace, Teams/RBAC, Ops/Backups)
+    // Free local execution, recipes and operations; no cloud/account simulation.
     if (pathname.startsWith('/api/enterprise/')) {
       ensureEnterpriseState(db);
-      if (pathname === '/api/enterprise/overview' && method === 'GET') {
-        return sendJson(res, 200, {
-          cloudJobs: db.cloudJobs,
-          browserJobs: db.browserJobs,
-          proxyProfiles: db.proxyProfiles,
-          customActors: db.customActors,
-          teamMembers: db.teamMembers,
-          ops: getCloudOpsSnapshot(db)
-        });
-      }
-      if (pathname === '/api/enterprise/jobs' && method === 'POST') {
-        const body = await readBody(req);
-        const job = createCloudJob(db, body);
-        saveDb(db);
-        if (body.runNow) {
-          const finished = await processCloudJob(db, job.id, async (u) => {
-            if (!isAllowedPublicUrl(u)) throw new Error('Public http/https URL required');
-            return extractLiveUrl(u);
-          }, saveDb);
-          return sendJson(res, 201, finished);
-        }
-        return sendJson(res, 201, job);
-      }
-      if (/^\/api\/enterprise\/jobs\/[^/]+\/run$/.test(pathname) && method === 'POST') {
-        const id = pathname.split('/')[4];
-        const finished = await processCloudJob(db, id, async (u) => {
-          if (!isAllowedPublicUrl(u)) throw new Error('Public http/https URL required');
-          return extractLiveUrl(u);
-        }, saveDb);
-        return sendJson(res, 200, finished);
-      }
-      if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'DELETE') {
-        const id = pathname.split('/')[4];
-        db.cloudJobs = db.cloudJobs.filter((j) => j.id !== id);
-        saveDb(db);
-        return sendJson(res, 200, { deleted: id });
-      }
-      if (pathname === '/api/enterprise/browser-jobs' && method === 'POST') {
-        const job = createBrowserJob(db, await readBody(req));
-        saveDb(db);
-        return sendJson(res, 201, job);
-      }
-      if (/^\/api\/enterprise\/browser-jobs\/[^/]+$/.test(pathname) && method === 'DELETE') {
-        const id = pathname.split('/')[4];
-        db.browserJobs = db.browserJobs.filter((b) => b.id !== id);
-        saveDb(db);
-        return sendJson(res, 200, { deleted: id });
-      }
-      if (pathname === '/api/enterprise/proxies' && method === 'POST') {
-        const profile = createProxyProfile(db, await readBody(req));
-        saveDb(db);
-        return sendJson(res, 201, profile);
-      }
-      if (/^\/api\/enterprise\/proxies\/[^/]+$/.test(pathname) && method === 'DELETE') {
-        const id = pathname.split('/')[4];
-        db.proxyProfiles = db.proxyProfiles.filter((p) => p.id !== id);
-        saveDb(db);
-        return sendJson(res, 200, { deleted: id });
-      }
-      if (pathname === '/api/enterprise/custom-actors' && method === 'POST') {
-        const actor = createCustomActor(db, await readBody(req));
-        saveDb(db);
-        return sendJson(res, 201, actor);
-      }
-      if (/^\/api\/enterprise\/custom-actors\/[^/]+$/.test(pathname) && method === 'PATCH') {
-        const id = pathname.split('/')[4];
-        const body = await readBody(req);
-        const actor = db.customActors.find((a) => a.id === id);
-        if (!actor) throw providerError('Custom Actor not found.', 404);
-        if (typeof body.published === 'boolean') actor.published = body.published;
-        appendOpsLog(db, 'info', 'marketplace', `${actor.slug} ${actor.published ? 'published' : 'unpublished'}`);
-        saveDb(db);
-        return sendJson(res, 200, actor);
-      }
-      if (/^\/api\/enterprise\/custom-actors\/[^/]+$/.test(pathname) && method === 'DELETE') {
-        const id = pathname.split('/')[4];
-        db.customActors = db.customActors.filter((a) => a.id !== id);
-        saveDb(db);
-        return sendJson(res, 200, { deleted: id });
-      }
-      if (pathname === '/api/enterprise/team' && method === 'POST') {
-        const member = addTeamMember(db, await readBody(req));
-        saveDb(db);
-        return sendJson(res, 201, member);
-      }
-      if (/^\/api\/enterprise\/team\/[^/]+$/.test(pathname) && method === 'PATCH') {
-        const id = pathname.split('/')[4];
-        const body = await readBody(req);
-        const member = db.teamMembers.find((m) => m.id === id);
-        if (!member) throw providerError('Member not found.', 404);
-        if (ROLES.includes(body.role)) member.role = body.role;
-        saveDb(db);
-        return sendJson(res, 200, member);
-      }
-      if (/^\/api\/enterprise\/team\/[^/]+$/.test(pathname) && method === 'DELETE') {
-        const id = pathname.split('/')[4];
-        db.teamMembers = db.teamMembers.filter((m) => m.id !== id);
-        saveDb(db);
-        return sendJson(res, 200, { deleted: id });
-      }
-      if (pathname === '/api/enterprise/backup' && method === 'GET') {
-        return sendJson(res, 200, { exportedAt: new Date().toISOString(), version: '2.2', state: db });
-      }
+      const id = pathname.split('/')[4];
+      if (pathname === '/api/enterprise/overview' && method === 'GET') return sendJson(res, 200, { cloudJobs: db.cloudJobs, browserJobs: db.browserJobs, customActors: db.customActors.filter((actor) => actor.runtime === 'source-recipe'), ops: getCloudOpsSnapshot(db), browser: browserCapabilities(), capabilities: { cloudHosting: false, proxyRouting: false, arbitraryCodeExecution: false, teamPermissions: false, localRecipeLibrary: true } });
+      if (pathname === '/api/enterprise/jobs' && method === 'POST') { const body = await readBody(req); if(!Array.isArray(body?.urls)) throw providerError('Supply an array of public website URLs.',400); for (const url of body.urls) if (!isAllowedPublicUrl(url)) throw providerError('Use public website URLs.',400); const job = createCloudJob(db, body); saveDb(db); if (body.runNow) await processCloudJob(db,job.id,executeBatchUrl,saveDb); return sendJson(res,201,job); }
+      if (/^\/api\/enterprise\/jobs\/[^/]+\/run$/.test(pathname) && method === 'POST') return sendJson(res,200,await processCloudJob(db,id,executeBatchUrl,saveDb));
+      if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'PATCH') { const job = db.cloudJobs.find((row)=>row.id===id); if(!job) throw providerError('Batch not found.',404); const body=await readBody(req); if(body.action==='pause') { if(job.status==='running') job.pauseRequested=true; else if(job.status==='queued') job.status='paused'; } else if(body.action==='resume') {if(job.status==='running') throw providerError('Wait for the batch to pause.',409); if(!['paused','failed','partial'].includes(job.status)) throw providerError('This batch cannot be resumed.',409); for(const entry of job.entries) if(entry.status==='failed') {entry.status='pending';entry.attempts=0;} job.status='queued'; job.pauseRequested=false;} else throw providerError('Use pause or resume.',400); saveDb(db); return sendJson(res,200,job); }
+      if (/^\/api\/enterprise\/jobs\/[^/]+$/.test(pathname) && method === 'DELETE') { const job=db.cloudJobs.find((row)=>row.id===id); if(!job) throw providerError('Batch not found.',404); if(job.status==='running') throw providerError('Pause the batch before deleting.',409); db.cloudJobs=db.cloudJobs.filter((row)=>row.id!==id); saveDb(db); return sendJson(res,200,{deleted:id}); }
+      if(pathname==='/api/enterprise/browser-jobs' && method==='POST') {const body=await readBody(req); if(!isAllowedPublicUrl(body.url)) throw providerError('Use a public website URL.',400); const job=createBrowserJob(db,body); saveDb(db); return sendJson(res,201,job);}
+      if(/^\/api\/enterprise\/browser-jobs\/[^/]+\/run$/.test(pathname) && method==='POST') {const job=db.browserJobs.find((row)=>row.id===id); if(!job) throw providerError('Browser flow not found.',404); if(job.status==='running') throw providerError('This flow is already running.',409); job.status='running';job.datasetId=null;job.error=null;saveDb(db);try {const result=await executeRun({actorId:'browser-crawler',actorName:job.name,input:job,useLiveCrawl:true});job.status='completed';job.datasetId=result.dataset.id;job.runId=result.run.id;job.lastRunAt=new Date().toISOString();appendOpsLog(db,'info','browser',`${job.name}: ${result.dataset.items.length} real records saved.`);saveDb(db);return sendJson(res,200,{job,...result});}catch(error){job.status='failed';job.error=error.message;saveDb(db);throw error;}}
+      if(/^\/api\/enterprise\/browser-jobs\/[^/]+$/.test(pathname) && method==='DELETE') {const job=db.browserJobs.find((row)=>row.id===id);if(!job) throw providerError('Browser flow not found.',404);if(job.status==='running') throw providerError('Wait for the flow to finish.',409);db.browserJobs=db.browserJobs.filter((row)=>row.id!==id);saveDb(db);return sendJson(res,200,{deleted:id});}
+      if(pathname==='/api/enterprise/custom-actors' && method==='POST') {const body=await readBody(req);if(!PUBLIC_PROVIDERS.some((row)=>row.id===body.actorId) && !integrationProviderForActor(body.actorId)) throw providerError('Choose a supported public source.',400);const actor=createCustomActor(db,body);saveDb(db);return sendJson(res,201,actor);}
+      if(/^\/api\/enterprise\/custom-actors\/[^/]+\/run$/.test(pathname) && method==='POST') return sendJson(res,200,await runRecipe(id));
+      if(/^\/api\/enterprise\/custom-actors\/[^/]+$/.test(pathname) && method==='PATCH') {const actor=db.customActors.find((row)=>row.id===id && row.runtime==='source-recipe');if(!actor) throw providerError('Recipe not found.',404);const body=await readBody(req);if(typeof body.published!=='boolean') throw providerError('Choose whether to list this recipe.',400);actor.published=body.published;saveDb(db);return sendJson(res,200,actor);}
+      if(/^\/api\/enterprise\/custom-actors\/[^/]+$/.test(pathname) && method==='DELETE') {if(db.schedules.some((row)=>row.actorId===`recipe:${id}`)||db.tasks.some((row)=>row.actorId===`recipe:${id}`))throw providerError('Remove linked schedules/tasks before deleting this recipe.',409);const actor=db.customActors.find((row)=>row.id===id);if(!actor)throw providerError('Recipe not found.',404);if(actor.running)throw providerError('Wait for the recipe to finish.',409);db.customActors=db.customActors.filter((row)=>row.id!==id);saveDb(db);return sendJson(res,200,{deleted:id});}
+      if(pathname==='/api/enterprise/backup' && method==='GET') return sendJson(res,200,workspaceExport(db));
+      if(pathname.startsWith('/api/enterprise/proxies')) throw providerError('Proxy routing needs a supplied proxy network. Free direct collection works without proxies.',501);
+      if(pathname.startsWith('/api/enterprise/team')) throw providerError('Team invitations and enforced roles are not implemented. This is a shared local workspace.',501);
     }
 
     // Serve built frontend static files (dist/) for single-server production deploy
@@ -1058,7 +987,8 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   if (process.env.SCHEDULER_ENABLED !== '0') scheduler.start();
+  if(process.env.BATCH_WORKER_ENABLED !== '0'){tickBatches();batchTimer=setInterval(tickBatches,1000);batchTimer.unref();}
   console.log(`[Crawlix API] Listening on http://${HOST}:${PORT}`);
 });
 
-for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { scheduler.stop(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { scheduler.stop(); clearInterval(batchTimer); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });

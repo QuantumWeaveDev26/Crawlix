@@ -1,3 +1,4 @@
+import { datasetCsv } from '../data/dataset-export';
 import { readableValue } from './SourceFields';
 import React, { useState, useEffect } from 'react';
 import {
@@ -202,11 +203,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
 
   const downloadDataset = (ds: DatasetRecord, format: 'csv' | 'json') => {
     if (!ds.items.length) return;
-    const columns = Array.from(new Set(ds.items.flatMap((row) => Object.keys(row))));
-    const csvCell = (value: unknown) => `"${formatDatasetValue(value).replace(/"/g, '""')}"`;
     const content = format === 'json'
       ? JSON.stringify(ds.items, null, 2)
-      : [columns.map(csvCell).join(','), ...ds.items.map((row) => columns.map((key) => csvCell(row[key])).join(','))].join('\r\n');
+      : datasetCsv(ds.items);
     const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -278,7 +277,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     { key: 'monitoring', label: 'Tasks & Alerts', icon: <Activity size={16} /> },
     { key: 'integrations', label: 'Free Integrations', icon: <GitBranch size={16} /> },
     { key: 'providers', label: 'Live Public Sources', icon: <Zap size={16} /> },
-    { key: 'enterprise', label: 'Cloud Platform', icon: <Shield size={16} />, badge: 'New' },
+    { key: 'enterprise', label: 'Automation Lab', icon: <Shield size={16} />, badge: 'New' },
     { key: 'proxies', label: 'Proxy & Unblocker', icon: <Shield size={16} /> },
     { key: 'schedules', label: 'Schedules & Hooks', icon: <Clock size={16} /> }
   ];
@@ -789,7 +788,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           </div>
         )}
 
-        {tab === 'enterprise' && <EnterpriseView />}
+        {tab === 'enterprise' && <EnterpriseView onOpenDataset={(id) => { void fetch(`/api/datasets/${id}`).then(async (response) => { if (!response.ok) throw new Error('Dataset unavailable'); const dataset = await response.json(); onDatasetSaved(dataset); setSelectedDsId(id); setTab('storage'); }).catch((error) => window.alert(error.message)); }} />}
         {tab === 'proxies' && (
           <div>
             <h1 style={{ fontSize: 24, fontWeight: 600, marginBottom: 6 }}>Proxy & Unblocker Telemetry</h1>

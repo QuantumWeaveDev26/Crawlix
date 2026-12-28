@@ -65,7 +65,7 @@ try {
   const failed = await api('/api/runs', 'POST', { actorId: 'website-content-crawler', input: { url: 'https://crawlix-audit-missing.invalid' }, useLiveCrawl: true });
   assert.equal(failed.status, 502); assert.equal(received.length, count); pass('failed crawl does not send a success webhook');
   const rpc = await api('/api/mcp', 'POST', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'list-public-providers', arguments: {} } });
-  assert.equal(JSON.parse(rpc.data.result.content[0].text).length, 12); pass('MCP provider discovery returns all 12 real adapter definitions');
+  assert.equal(JSON.parse(rpc.data.result.content[0].text).length, 13); pass('MCP provider discovery returns all 13 real adapter definitions');
   await api(`/api/webhooks/${hookId}`, 'DELETE'); assert.equal((await api('/api/webhooks')).data.length, 0); pass('webhook removal persists');
   report.passed = true;
 } catch (error) { report.passed = false; report.failure = error.message; throw error; }

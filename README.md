@@ -22,7 +22,7 @@ docker run -p 8080:8080 crawlix
 ```
 
 ## Environment Variables
-Use `.env.example` as a configuration reference. Supply environment variables to the Node process; the server does not automatically load .env files. Public sources work without paid credentials. OAuth, payments, proxy routing and container execution are not implemented by adding credentials. An optional `CRAWLIX_GITHUB_TOKEN` increases the GitHub read quota; the connector still rejects private repositories and performs public reads only. Never commit tokens.
+Use `.env.example` as a configuration reference. Supply environment variables to the Node process; the server also loads a local .env file when present. Public sources work without paid credentials. OAuth, payments, proxy routing and container execution are not implemented by adding credentials. An optional `CRAWLIX_GITHUB_TOKEN` increases the GitHub read quota; the connector still rejects private repositories and performs public reads only. Never commit tokens.
 
 ## Automatic scheduling
 
@@ -36,6 +36,7 @@ Open `#/console?tab=providers` for exact capability descriptions and live-run bu
 
 | Actor | Actual free source | Scope |
 | --- | --- | --- |
+| Browser Page Extractor | Free Playwright Chromium | Public JavaScript rendering, selector extraction, read-only navigation |
 | Website / HTTP crawler | Supplied public websites | Same-site traversal, text/Markdown/metadata, up to 20 pages and 5 MB per page |
 | Public places | OpenStreetMap | Place names, addresses and coordinates; available contact tags |
 | Web search | Bing RSS; HN/Wikipedia fallback | Source-labeled public results, not Google SERP/ads |
@@ -70,15 +71,15 @@ Sample execution (`useLiveCrawl:false` or supplied fallback output) is rejected 
 ## Tests and verification
 
 - `npm run build`: TypeScript and production Vite build.
-- `npm run test:unit`: 38 scheduler/adapter/monitoring/cleanup tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
+- `npm run test:unit`: 47 scheduler/adapter/monitoring/cleanup/execution tests including timezone, overlap, catch-up, failure, parser and provenance checks. Adapter fixture tests are not external-provider verification.
 - `npm run test:social:live`: strict real-network Instagram, TikTok and YouTube channel checks, including saved dataset equality. Writes `outputs/social-public-verification.json`; requires all three to succeed.
 - `npm run test:integrations`: 17 checks for production pages/bundles, error routes, nested database creation, MCP provider discovery, webhook payload/status/failure handling through a controlled local HTTP receiver, and explicit unsupported-integration errors. No third-party notification is sent.
-- `npm run test:smoke`: 56 isolated API regression checks on port 5185.
+- `npm run test:smoke`: 57 isolated API regression checks on port 5185.
 - `npm run test:live`: actual automatic BrandMint run, restart/pause persistence, and live public-provider requests on port 5187. Writes `outputs/live-public-verification.json`, including failures. These tests use temporary databases retained in the OS temporary directory for inspection.
 
 Node 22.14+ is supported; Node 24 is recommended and used by the Docker image. Set AUDIT_PORT or LIVE_TEST_PORT to change test ports. Do not run two Node processes against the same database; the scheduler is a single-process local worker.
 
-Live payments, remote OAuth, private social data, proxy routing and browser/container execution remain outside this free-public-source release. Paid-plan controls have been removed; legacy checkout requests return an explicit unavailable error.
+Live payments, remote OAuth, private social data, proxy routing and arbitrary container execution remain outside this free-public-source release. Paid-plan controls have been removed; legacy checkout requests return an explicit unavailable error.
 
 ## Restart regression check — 2026-12-25
 
@@ -156,3 +157,20 @@ The frontend uses labeled forms and tables instead of code snippets, raw JSON ed
 Fresh workspaces start empty, with no fabricated users, reviews, usage figures, tokens, queues, credits or schedules. The migration removes only exact known untouched seed entries. Explicit old sandbox results are archived under `archivedDemoData`; real and unclassified history is retained. Legacy datasets without source provenance display a warning.
 
 GitHub quota exhaustion returns HTTP 429 with reset information and Retry-After. The latest public GitHub tests used an approved existing credential temporarily in test-process memory, with no token saved to the project. Other providers were checked without paid credentials. See [VERIFICATION.md](VERIFICATION.md) for current evidence and limitations.
+
+
+## Free execution features (December 28, 2026)
+
+Open **Console -> Automation Lab**. [AUTOMATION.md](AUTOMATION.md) documents the actual execution paths, limits and API.
+
+- **Batch jobs:** 1-100 unique public website URLs, up to four simultaneous HTTP requests across batch workers, bounded retries, pause/resume, durable per-URL progress and combined datasets. Queued/in-flight read jobs resume after restart; completed records are retained.
+- **Browser extraction:** free Playwright Chromium renders JavaScript pages. Wait for elements, scroll, perform selector-based navigation and extract selected text/attributes. Results use normal storage, monitoring, scheduling and exports. Install the runtime with `npm run browser:install` after `npm ci`. Linux machines also need Playwright system dependencies; the Dockerfile includes their installation.
+- **Actor recipes:** save an existing source and its settings, run it, list/unlist it in the local library, create saved monitoring tasks and schedule it. Recipes cannot execute arbitrary uploaded programs. Listing does not publish to an internet marketplace.
+- **Operations:** real worker counts, per-URL results, job activity and a workspace data export. The export excludes account hashes, sessions, API tokens, proxy profiles and webhook destinations, and disables schedules in the exported copy. User-supplied values inside collected data/KV/settings are not automatically classified or redacted. Restore is not implemented.
+- **Lossless exports:** CSV serializes nested arrays/objects independently of the readable on-screen formatting. JSON retains the complete records.
+
+The source catalog now contains 13 adapters. Existing legacy custom-code, proxy and team configuration is retained locally but is not presented as executable infrastructure. Unsupported proxy provisioning, team invitations/roles and arbitrary code requests return explicit unavailable errors.
+
+Tests: `npm run test:automation:live` runs 17 actual-network execution checks, including Chromium navigation, Sheets recipes, schedules, restart recovery and honest failures. Local browser/download evidence is in ignored `outputs/automation-browser-verification.json`.
+
+The Render Blueprint now chooses a free Docker service and the Dockerfile installs Chromium. These are deployment templates, not a completed deployment or an always-on guarantee. Render's free web services can sleep and lose local filesystem changes; do not rely on them for durable local JSON storage or uninterrupted schedules. See [Render free-service limits](https://render.com/docs/free), [Docker runtime](https://render.com/docs/docker), and [Playwright installation](https://playwright.dev/docs/browsers). No hosting account, paid proxy network or other paid provider was activated. Multi-user isolation and containerized user programs remain separate work.

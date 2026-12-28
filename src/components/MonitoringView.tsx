@@ -19,6 +19,9 @@ export function MonitoringView({ onRunLogged, onOpenDataset, onSchedules, datase
   onOpenDataset: (id: string) => void;
   onSchedules: () => void;
 }) {
+  const [recipes,setRecipes]=useState<{id:string;name:string;input:Record<string,unknown>}[]>([]);
+  useEffect(()=>{let active=true;fetch('/api/enterprise/overview').then((response)=>response.json()).then((data)=>{if(active)setRecipes(data.customActors || []);}).catch(()=>{});return()=>{active=false;};},[]);
+  const targets=[...TARGETS,...recipes.map((recipe)=>({id:`recipe:${recipe.id}`,name:`Recipe: ${recipe.name}`,defaultInput:recipe.input}))];
   const [tasks, setTasks] = useState<Task[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [comparisons, setComparisons] = useState<Comparison[]>([]);
@@ -64,7 +67,7 @@ export function MonitoringView({ onRunLogged, onOpenDataset, onSchedules, datase
     }); }}>
       <h2 style={{ fontSize: 18 }}>{editId ? 'Edit saved task' : 'Create saved task'}</h2>
       <label>Task name<input className="input" style={{ width: '100%' }} value={name} onChange={(e) => setName(e.target.value)} required /></label>
-      <label>Task source<select className="input" style={{ width: '100%' }} value={actorId} onChange={(e) => { setActorId(e.target.value); const target = TARGETS.find((t) => t.id === e.target.value); if (target) setInput(JSON.stringify(target.defaultInput, null, 2)); }}>{TARGETS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+      <label>Task source<select className="input" style={{ width: '100%' }} value={actorId} onChange={(e) => { setActorId(e.target.value); const target = targets.find((t) => t.id === e.target.value); if (target) setInput(JSON.stringify(target.defaultInput, null, 2)); }}>{targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
       <SourceFields value={JSON.parse(input)} onChange={(value) => setInput(JSON.stringify(value))} />
       <label>Identity fields<input className="input" style={{ width: '100%' }} value={keyFields} onChange={(e) => setKeyFields(e.target.value)} placeholder="url, or Student Name; leave blank for automatic identity" /></label>
       <label>Watch fields<input className="input" style={{ width: '100%' }} value={watchFields} onChange={(e) => setWatchFields(e.target.value)} placeholder="title, metadata.description; blank watches all stable fields" /></label>

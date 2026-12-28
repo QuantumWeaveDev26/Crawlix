@@ -21,7 +21,9 @@ const formatDate = (value?: string | null) => value ? new Date(value).toLocaleSt
 export function SchedulesView({ schedules, onChange, onRunLogged, onOpenDataset }: Props) {
   const [savedTasks, setSavedTasks] = useState<{ id: string; name: string; input: Record<string, unknown> }[]>([]);
   useEffect(() => { let active = true; fetch('/api/tasks').then((r) => r.json()).then((tasks) => { if (active && Array.isArray(tasks)) setSavedTasks(tasks); }).catch(() => {}); return () => { active = false; }; }, []);
-  const targets = [...SCHEDULE_TARGETS, ...savedTasks.map((task) => ({ id: `task:${task.id}`, name: `Saved task: ${task.name}`, slug: `tasks/${task.id}`, defaultInput: task.input }))];
+  const [recipes,setRecipes]=useState<{id:string;name:string;input:Record<string,unknown>}[]>([]);
+  useEffect(()=>{let active=true;fetch('/api/enterprise/overview').then((response)=>response.json()).then((data)=>{if(active)setRecipes(data.customActors || []);}).catch(()=>{});return()=>{active=false;};},[]);
+  const targets = [...SCHEDULE_TARGETS, ...recipes.map((recipe)=>({id:`recipe:${recipe.id}`,name:`Recipe: ${recipe.name}`,slug:`recipes/${recipe.id}`,defaultInput:recipe.input})), ...savedTasks.map((task) => ({ id: `task:${task.id}`, name: `Saved task: ${task.name}`, slug: `tasks/${task.id}`, defaultInput: task.input }))];
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('Website monitor');
   const [actorId, setActorId] = useState('website-content-crawler');

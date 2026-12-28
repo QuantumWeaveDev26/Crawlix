@@ -1,392 +1,763 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Cloud, Globe, Shield, Box, Store, Users, Activity,
-  Play, Plus, Trash2, Download, Upload, CheckCircle2, RefreshCw
-} from 'lucide-react';
+import { useEffect, useState } from "react";
+import { ACTORS } from "../data/catalog";
+import { SourceFields } from "./SourceFields";
 
-type SubTab = 'cloud' | 'browser' | 'proxies' | 'actors' | 'marketplace' | 'teams' | 'ops';
-
-interface EnterpriseState {
-  cloudJobs: Array<{ id: string; name: string; urls: string[]; concurrency: number; maxRetries: number; status: string; completedCount: number; failedCount: number; attempts: number }>;
-  browserJobs: Array<{ id: string; name: string; url: string; scrollPages: number; waitForSelector: string; steps: Array<{ action: string; target: string; value?: string }>; engine: string; status: string }>;
-  proxyProfiles: Array<{ id: string; name: string; group: string; country: string; rotation: string; endpoint: string; enabled: boolean }>;
-  customActors: Array<{ id: string; name: string; slug: string; runtime: string; description: string; category: string; priceLabel: string; memoryMb: number; timeoutSec: number; published: boolean; isolation: string }>;
-  teamMembers: Array<{ id: string; name: string; email: string; role: string; status: string; workspaceId: string }>;
-  ops: { limits: { maxConcurrency: number; maxMemoryMb: number; maxPagesPerJob: number; maxRetries: number; retentionDays: number }; usage: Record<string, number>; logs: Array<{ id: string; timestamp: string; level: string; area: string; message: string }> };
-}
-
-export const EnterpriseView: React.FC = () => {
-  const [sub, setSub] = useState<SubTab>('cloud');
-  const [data, setData] = useState<EnterpriseState | null>(null);
-  const [msg, setMsg] = useState('');
+type Job = {
+  id: string;
+  name: string;
+  status: string;
+  completedCount: number;
+  failedCount: number;
+  datasetId?: string;
+  error?: string;
+  entries?: { url: string; status: string; attempts: number; error?: string }[];
+};
+type Flow = {
+  id: string;
+  name: string;
+  url: string;
+  status: string;
+  datasetId?: string;
+  error?: string;
+};
+type Recipe = {
+  id: string;
+  name: string;
+  actorId: string;
+  input: Record<string, unknown>;
+  published: boolean;
+  runsCount: number;
+  lastDatasetId?: string;
+  lastStatus?: string;
+  lastError?: string;
+};
+type State = {
+  cloudJobs: Job[];
+  browserJobs: Flow[];
+  customActors: Recipe[];
+  browser: { installed: boolean; engine: string };
+  ops: {
+    usage: Record<string, number>;
+    worker: { activeBatches: number; activeRequests: number };
+    logs: { id: string; timestamp: string; level: string; message: string }[];
+  };
+};
+const browserDefault = ACTORS.find(
+  (actor) => actor.id === "browser-crawler",
+)!.defaultInput;
+const sourceOptions = [
+  ...ACTORS,
+  {
+    id: "integration-github",
+    name: "GitHub public import",
+    defaultInput: {
+      repository: "QuantumWeaveDev26/Crawlix",
+      resource: "commits",
+      maxItems: 10,
+    },
+  },
+  {
+    id: "integration-google-sheets",
+    name: "Google Sheets public import",
+    defaultInput: {
+      url: "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0",
+      maxRows: 1000,
+    },
+  },
+];
+export function EnterpriseView({
+  onOpenDataset,
+}: {
+  onOpenDataset: (id: string) => void;
+}) {
+  const [section, setSection] = useState("batches");
+  const [data, setData] = useState<State | null>(null);
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-
-  // Forms
-  const [jobName, setJobName] = useState('Multi-URL Crawl Batch');
-  const [jobUrls, setJobUrls] = useState('https://example.com\nhttps://news.ycombinator.com');
-  const [jobConcurrency, setJobConcurrency] = useState(2);
-
-  const [brName, setBrName] = useState('JS Page Capture');
-  const [brUrl, setBrUrl] = useState('https://example.com');
-  const [brSelector, setBrSelector] = useState('h1');
-  const [brScroll, setBrScroll] = useState(2);
-
-  const [pxName, setPxName] = useState('US Residential Pool');
-  const [pxGroup, setPxGroup] = useState('RESIDENTIAL');
-  const [pxCountry, setPxCountry] = useState('US');
-  const [pxRotation, setPxRotation] = useState('round-robin');
-
-  const [actName, setActName] = useState('');
-  const [actRuntime, setActRuntime] = useState('node22');
-  const [actDesc, setActDesc] = useState('');
-  const [actMemory, setActMemory] = useState(512);
-  const [actCode, setActCode] = useState('export async function run(input) {\n  return [{ url: input.url, status: "ok" }];\n}');
-
-  const [memEmail, setMemEmail] = useState('');
-  const [memRole, setMemRole] = useState('developer');
-
-  const load = async () => {
-    const res = await fetch('/api/enterprise/overview');
-    if (res.ok) setData(await res.json());
-  };
-
-  useEffect(() => { load(); }, []);
-
-  const flash = (text: string) => {
-    setMsg(text);
-    setTimeout(() => setMsg(''), 3500);
-  };
-
-  const runAction = async (fn: () => Promise<void>) => {
+  const [name, setName] = useState("Public website batch");
+  const [urls, setUrls] = useState("https://example.com\nhttps://example.org");
+  const [concurrency, setConcurrency] = useState(2);
+  const [retries, setRetries] = useState(1);
+  const [flowName, setFlowName] = useState("Public browser extraction");
+  const [browserInput, setBrowserInput] = useState<Record<string, unknown>>(
+    structuredClone(browserDefault),
+  );
+  const [steps, setSteps] = useState<{ action: string; target: string }[]>([]);
+  const [recipeName, setRecipeName] = useState("");
+  const [source, setSource] = useState("website-content-crawler");
+  const [recipeInput, setRecipeInput] = useState<Record<string, unknown>>({
+    url: "https://example.com",
+    maxCrawlPages: 1,
+  });
+  async function request(path: string, method = "GET", body?: unknown) {
+    const response = await fetch("/api/enterprise/" + path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Request failed");
+    return result;
+  }
+  async function load() {
+    setData(await request("overview"));
+  }
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await request("overview");
+        if (active) setData(result);
+      } catch (error) {
+        if (active)
+          setMessage(
+            error instanceof Error ? error.message : "Workspace unavailable",
+          );
+      }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  async function action(work: () => Promise<void>) {
     setBusy(true);
+    setMessage("");
     try {
-      await fn();
+      await work();
       await load();
-    } catch (err) {
-      flash(err instanceof Error ? err.message : 'Request failed');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Request failed");
     } finally {
       setBusy(false);
     }
-  };
-
-  const downloadBackup = async () => {
-    const res = await fetch('/api/enterprise/backup');
-    if (!res.ok) return flash('Backup failed');
-    const json = await res.json();
-    const blob = new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `crawlix-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
+  }
+  async function schedule(
+    actorId: string,
+    input: Record<string, unknown>,
+    name: string,
+  ) {
+    const response = await fetch("/api/schedules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name,
+        actorId,
+        input,
+        cron: "0 * * * *",
+        timezone: "UTC",
+        enabled: false,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    setMessage(
+      "Paused hourly schedule created. Review and enable it in Schedules.",
+    );
+  }
+  async function backup() {
+    const value = await request("backup");
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+    );
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "crawlix-workspace-export.json";
+    anchor.click();
     URL.revokeObjectURL(url);
-    flash('Backup downloaded');
-  };
-
-  const tabs: Array<{ key: SubTab; label: string; icon: React.ReactNode }> = [
-    { key: 'cloud', label: 'Cloud Jobs', icon: <Cloud size={14} /> },
-    { key: 'browser', label: 'Browser', icon: <Globe size={14} /> },
-    { key: 'proxies', label: 'Proxies', icon: <Shield size={14} /> },
-    { key: 'actors', label: 'Custom Actors', icon: <Box size={14} /> },
-    { key: 'marketplace', label: 'Marketplace', icon: <Store size={14} /> },
-    { key: 'teams', label: 'Teams & RBAC', icon: <Users size={14} /> },
-    { key: 'ops', label: 'Cloud Ops', icon: <Activity size={14} /> }
-  ];
-
+    setMessage(
+      "Workspace data exported. Account passwords and session tokens are excluded. Schedules are paused in the export.",
+    );
+  }
+  const card = { padding: 20 };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 24, fontWeight: 600 }}>Cloud Platform</h1>
-          <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-            Background job queues, browser automation, proxy routing, custom Actors, marketplace publishing, team roles, and backups.
-          </p>
-        </div>
-        <button className="btn btn-outline btn-sm" onClick={load}><RefreshCw size={13} /> Refresh</button>
-      </div>
-
-      {msg && <div className="card" style={{ padding: '10px 14px', fontSize: 13, color: '#4ade80', borderColor: 'rgba(34,197,94,0.35)' }}>{msg}</div>}
-
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {tabs.map((t) => (
-          <button key={t.key} className={`btn btn-sm ${sub === t.key ? 'btn-white' : 'btn-outline'}`} onClick={() => setSub(t.key)}>
-            {t.icon} {t.label}
+    <section>
+      <h1 style={{ fontSize: 26 }}>Automation Lab</h1>
+      <p
+        style={{
+          color: "var(--text-secondary)",
+          lineHeight: 1.8,
+          margin: "10px 0 20px",
+        }}
+      >
+        Free local execution with real public data. The server must stay
+        running. No paid service or cloud account is activated.
+      </p>
+      <div
+        style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 18 }}
+      >
+        {[
+          ["batches", "Batch jobs"],
+          ["browser", "Browser extraction"],
+          ["recipes", "Actor recipes"],
+          ["library", "Local library"],
+          ["ops", "Operations"],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            className={"btn " + (section === key ? "btn-white" : "btn-outline")}
+            onClick={() => setSection(key)}
+          >
+            {label}
           </button>
         ))}
+        <button className="btn btn-ghost" onClick={() => void action(load)}>
+          Refresh
+        </button>
       </div>
-
+      {message && (
+        <p
+          role="status"
+          className="card"
+          style={{ padding: 14, marginBottom: 16, overflowWrap: "anywhere" }}
+        >
+          {message}
+        </p>
+      )}
       {!data ? (
-        <div className="card" style={{ padding: 24, color: 'var(--text-muted)' }}>Loading cloud platform state…</div>
+        <p>Loading workspace...</p>
       ) : (
         <>
-          {sub === 'cloud' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontWeight: 600, fontSize: 14.5 }}>New Multi-Worker Crawl Job</div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <input value={jobName} onChange={(e) => setJobName(e.target.value)} className="input" placeholder="Job name" style={{ flex: '1 1 220px' }} />
-                  <input type="number" min={1} max={10} value={jobConcurrency} onChange={(e) => setJobConcurrency(Number(e.target.value))} className="input" style={{ width: 120 }} title="Worker concurrency" />
-                </div>
-                <textarea rows={3} value={jobUrls} onChange={(e) => setJobUrls(e.target.value)} className="input mono" placeholder="One URL per line" style={{ fontSize: 12.5 }} />
-                <div>
-                  <button
-                    className="btn btn-white btn-sm"
-                    disabled={busy}
-                    onClick={() => runAction(async () => {
-                      const urls = jobUrls.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-                      const res = await fetch('/api/enterprise/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: jobName, urls, concurrency: jobConcurrency, runNow: true }) });
-                      if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-                      flash('Cloud batch job completed');
-                    })}
-                  >
-                    <Play size={13} fill="currentColor" /> Queue & Run Batch
-                  </button>
-                </div>
-              </div>
-
-              {data.cloudJobs.length === 0 ? (
-                <div className="card" style={{ padding: 20, fontSize: 13, color: 'var(--text-muted)' }}>No cloud batch jobs yet.</div>
-              ) : data.cloudJobs.map((j) => (
-                <div key={j.id} className="card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14.5 }}>{j.name}</div>
-                    <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{j.id} · {j.urls.length} URLs · {j.concurrency} workers · {j.completedCount} ok / {j.failedCount} failed</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span className={`badge ${j.status === 'completed' ? 'badge-green' : j.status === 'failed' ? 'badge-red' : 'badge-blue'}`}>{j.status}</span>
-                    <button className="btn btn-outline btn-sm" onClick={() => runAction(async () => { await fetch(`/api/enterprise/jobs/${j.id}/run`, { method: 'POST' }); flash('Job retried'); })}>Retry</button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => runAction(async () => { await fetch(`/api/enterprise/jobs/${j.id}`, { method: 'DELETE' }); })}><Trash2 size={13} /></button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {sub === 'browser' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontWeight: 600, fontSize: 14.5 }}>Browser Automation Flow (Playwright-Ready)</div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <input value={brName} onChange={(e) => setBrName(e.target.value)} className="input" placeholder="Flow name" style={{ flex: '1 1 180px' }} />
-                  <input value={brUrl} onChange={(e) => setBrUrl(e.target.value)} className="input mono" placeholder="https://..." style={{ flex: '2 1 240px' }} />
-                  <input value={brSelector} onChange={(e) => setBrSelector(e.target.value)} className="input mono" placeholder="Wait selector" style={{ width: 140 }} />
-                  <input type="number" min={0} max={20} value={brScroll} onChange={(e) => setBrScroll(Number(e.target.value))} className="input" style={{ width: 90 }} title="Scroll pages" />
-                </div>
-                <div>
-                  <button
-                    className="btn btn-white btn-sm"
-                    disabled={busy}
-                    onClick={() => runAction(async () => {
-                      const steps = [
-                        { action: 'goto', target: brUrl },
-                        { action: 'waitFor', target: brSelector || 'body' },
-                        { action: 'scroll', target: 'window', value: `${brScroll} pages` },
-                        { action: 'extract', target: 'document' }
-                      ];
-                      const res = await fetch('/api/enterprise/browser-jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: brName, url: brUrl, waitForSelector: brSelector, scrollPages: brScroll, steps }) });
-                      if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-                      flash('Browser automation flow saved');
-                    })}
-                  >
-                    <Plus size={13} /> Save Browser Flow
-                  </button>
-                </div>
-              </div>
-              {data.browserJobs.map((b) => (
-                <div key={b.id} className="card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{b.name}</div>
-                    <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{b.url} · {b.steps.length} actions · scroll {b.scrollPages}×</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <span className="badge badge-blue">{b.engine}</span>
-                    <button className="btn btn-ghost btn-sm" onClick={() => runAction(async () => { await fetch(`/api/enterprise/browser-jobs/${b.id}`, { method: 'DELETE' }); })}><Trash2 size={13} /></button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {sub === 'proxies' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="card" style={{ padding: 18, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                <input value={pxName} onChange={(e) => setPxName(e.target.value)} className="input" placeholder="Profile name" style={{ flex: '1 1 180px' }} />
-                <select value={pxGroup} onChange={(e) => setPxGroup(e.target.value)} className="input">
-                  <option value="DATACENTER">DATACENTER</option>
-                  <option value="RESIDENTIAL">RESIDENTIAL</option>
-                  <option value="GOOGLE_SERP">GOOGLE_SERP</option>
-                </select>
-                <input value={pxCountry} onChange={(e) => setPxCountry(e.target.value)} className="input" placeholder="Country (US)" style={{ width: 90 }} />
-                <select value={pxRotation} onChange={(e) => setPxRotation(e.target.value)} className="input">
-                  <option value="round-robin">Round-robin</option>
-                  <option value="sticky">Sticky session</option>
-                  <option value="per-request">Per request</option>
-                </select>
-                <button
-                  className="btn btn-white btn-sm"
-                  onClick={() => runAction(async () => {
-                    const res = await fetch('/api/enterprise/proxies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: pxName, group: pxGroup, country: pxCountry, rotation: pxRotation }) });
-                    if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-                    flash('Proxy profile added');
-                  })}
-                >
-                  <Plus size={13} /> Add Profile
+          {section === "batches" && (
+            <>
+              <form
+                className="card"
+                style={{ ...card, display: "grid", gap: 12 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void action(async () => {
+                    await request("jobs", "POST", {
+                      name,
+                      urls: urls
+                        .split(/\r?\n/)
+                        .map((url) => url.trim())
+                        .filter(Boolean),
+                      concurrency,
+                      maxRetries: retries,
+                    });
+                    setMessage(
+                      "Batch queued. The background worker starts it automatically.",
+                    );
+                  });
+                }}
+              >
+                <h2>Collect multiple websites</h2>
+                <label>
+                  Batch name
+                  <input
+                    className="input"
+                    style={{ width: "100%" }}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Website addresses, one per line
+                  <textarea
+                    className="input"
+                    style={{ width: "100%", minHeight: 100 }}
+                    value={urls}
+                    onChange={(e) => setUrls(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Parallel requests
+                  <input
+                    className="input"
+                    type="number"
+                    min="1"
+                    max="4"
+                    value={concurrency}
+                    onChange={(e) => setConcurrency(Number(e.target.value))}
+                  />
+                </label>
+                <label>
+                  Retries per website
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    max="2"
+                    value={retries}
+                    onChange={(e) => setRetries(Number(e.target.value))}
+                  />
+                </label>
+                <p>
+                  Up to 100 unique URLs. Progress survives restart; completed
+                  pages are retained. Pausing lets current requests finish.
+                </p>
+                <button className="btn btn-white" disabled={busy}>
+                  Queue batch
                 </button>
-              </div>
-              {data.proxyProfiles.map((p) => (
-                <div key={p.id} className="card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{p.name}</div>
-                    <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{p.group} · {p.country} · {p.rotation} · {p.endpoint}</div>
-                  </div>
-                  <button className="btn btn-ghost btn-sm" onClick={() => runAction(async () => { await fetch(`/api/enterprise/proxies/${p.id}`, { method: 'DELETE' }); })}><Trash2 size={13} /></button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {sub === 'actors' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontWeight: 600, fontSize: 14.5 }}>Upload / Register Custom Actor</div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <input value={actName} onChange={(e) => setActName(e.target.value)} className="input" placeholder="Actor name" style={{ flex: '1 1 200px' }} />
-                  <select value={actRuntime} onChange={(e) => setActRuntime(e.target.value)} className="input">
-                    <option value="node22">Node.js 22</option>
-                    <option value="python312">Python 3.12</option>
-                    <option value="playwright">Playwright</option>
-                  </select>
-                  <input type="number" min={128} max={2048} value={actMemory} onChange={(e) => setActMemory(Number(e.target.value))} className="input" style={{ width: 110 }} title="RAM MB" />
-                </div>
-                <input value={actDesc} onChange={(e) => setActDesc(e.target.value)} className="input" placeholder="Short description" />
-                <textarea rows={4} value={actCode} onChange={(e) => setActCode(e.target.value)} className="input mono" style={{ fontSize: 12 }} />
-                <div>
-                  <button
-                    className="btn btn-white btn-sm"
-                    onClick={() => runAction(async () => {
-                      const res = await fetch('/api/enterprise/custom-actors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: actName, runtime: actRuntime, description: actDesc, memoryMb: actMemory, code: actCode }) });
-                      if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-                      setActName('');
-                      setActDesc('');
-                      flash('Custom Actor created');
-                    })}
-                  >
-                    <Upload size={13} /> Save Custom Actor
-                  </button>
-                </div>
-              </div>
-              {data.customActors.map((a) => (
-                <div key={a.id} className="card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{a.name} <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>({a.slug})</span></div>
-                    <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{a.runtime} · {a.memoryMb} MB · {a.isolation}</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      className={`btn btn-sm ${a.published ? 'btn-blue' : 'btn-outline'}`}
-                      onClick={() => runAction(async () => {
-                        await fetch(`/api/enterprise/custom-actors/${a.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: !a.published }) });
-                        flash(a.published ? 'Unpublished from Marketplace' : 'Published to Marketplace');
-                      })}
-                    >
-                      {a.published ? 'Published' : 'Publish'}
-                    </button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => runAction(async () => { await fetch(`/api/enterprise/custom-actors/${a.id}`, { method: 'DELETE' }); })}><Trash2 size={13} /></button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {sub === 'marketplace' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>Community & team-published Actors available across your workspace.</div>
-              {data.customActors.filter((a) => a.published).length === 0 ? (
-                <div className="card" style={{ padding: 24, fontSize: 13.5, color: 'var(--text-muted)' }}>
-                  No custom Actors published yet. Go to <strong>Custom Actors</strong> and click <strong>Publish</strong> on any Actor.
-                </div>
-              ) : (
-                <div className="grid-2">
-                  {data.customActors.filter((a) => a.published).map((a) => (
-                    <div key={a.id} className="card" style={{ padding: 20 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <span style={{ fontWeight: 600, fontSize: 15 }}>{a.name}</span>
-                        <span className="badge badge-green"><CheckCircle2 size={11} /> Live</span>
-                      </div>
-                      <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 10 }}>{a.description}</p>
-                      <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{a.slug} · {a.runtime} · {a.priceLabel}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {sub === 'teams' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="card" style={{ padding: 18, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <input value={memEmail} onChange={(e) => setMemEmail(e.target.value)} className="input" placeholder="teammate@company.com" style={{ flex: '1 1 240px' }} />
-                <select value={memRole} onChange={(e) => setMemRole(e.target.value)} className="input">
-                  <option value="owner">Owner</option>
-                  <option value="admin">Admin</option>
-                  <option value="developer">Developer</option>
-                  <option value="viewer">Viewer</option>
-                </select>
-                <button
-                  className="btn btn-white btn-sm"
-                  onClick={() => runAction(async () => {
-                    const res = await fetch('/api/enterprise/team', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: memEmail, role: memRole }) });
-                    if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-                    setMemEmail('');
-                    flash('Team member invited');
-                  })}
+              </form>
+              {data.cloudJobs.map((job) => (
+                <article
+                  key={job.id}
+                  className="card"
+                  style={{ ...card, marginTop: 12 }}
                 >
-                  <Plus size={13} /> Invite Member
-                </button>
-              </div>
-              {data.teamMembers.map((m) => (
-                <div key={m.id} className="card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{m.name}</div>
-                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{m.email} · {m.workspaceId}</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span className="badge badge-blue">{m.role}</span>
-                    {m.role !== 'owner' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => runAction(async () => { await fetch(`/api/enterprise/team/${m.id}`, { method: 'DELETE' }); })}><Trash2 size={13} /></button>
+                  <h3>{job.name}</h3>
+                  <p style={{ margin: "10px 0" }}>
+                    {job.status} · {job.completedCount} succeeded ·{" "}
+                    {job.failedCount} failed
+                  </p>
+                  {job.error && <p role="alert">{job.error}</p>}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {["queued", "running"].includes(job.status) ? (
+                      <button
+                        className="btn btn-outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void action(async () => {
+                            await request("jobs/" + job.id, "PATCH", {
+                              action: "pause",
+                            });
+                          })
+                        }
+                      >
+                        Pause batch
+                      </button>
+                    ) : (
+                      ["paused", "failed", "partial"].includes(job.status) && (
+                        <button
+                          className="btn btn-outline"
+                          disabled={busy}
+                          onClick={() =>
+                            void action(async () => {
+                              await request("jobs/" + job.id, "PATCH", {
+                                action: "resume",
+                              });
+                            })
+                          }
+                        >
+                          Resume batch
+                        </button>
+                      )
                     )}
+                    {job.datasetId && (
+                      <button
+                        className="btn btn-white"
+                        onClick={() => onOpenDataset(job.datasetId!)}
+                      >
+                        Open in Storage
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-ghost"
+                      disabled={busy || job.status === "running"}
+                      onClick={() =>
+                        void action(async () => {
+                          await request("jobs/" + job.id, "DELETE");
+                        })
+                      }
+                    >
+                      Delete batch
+                    </button>
                   </div>
-                </div>
+                  <details style={{ marginTop: 12 }}>
+                    <summary>Website progress</summary>
+                    {job.entries?.map((entry) => (
+                      <p
+                        key={entry.url}
+                        style={{ marginTop: 8, overflowWrap: "anywhere" }}
+                      >
+                        {entry.url} · {entry.status} · {entry.attempts} attempts{" "}
+                        {entry.error || ""}
+                      </p>
+                    ))}
+                  </details>
+                </article>
               ))}
-            </div>
+            </>
           )}
-
-          {sub === 'ops' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div className="badge badge-green">Retention: {data.ops.limits.retentionDays} days · Max {data.ops.limits.maxMemoryMb} MB RAM</div>
-                <button className="btn btn-white btn-sm" onClick={downloadBackup}><Download size={13} /> Download Full Backup (JSON)</button>
-              </div>
-              <div className="grid-4">
-                {Object.entries(data.ops.usage).map(([k, v]) => (
-                  <div key={k} className="card" style={{ padding: 16 }}>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{k.replace('Count', '')}</div>
-                    <div className="tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{v}</div>
+          {section === "browser" && (
+            <>
+              <p style={{ marginBottom: 16 }}>
+                Chromium:{" "}
+                {data.browser.installed
+                  ? "Installed and available"
+                  : "Not installed; follow the browser setup instructions in README"}
+                . Renders JavaScript, waits for elements, scrolls and reads
+                selected fields. Only public read requests are allowed; media,
+                downloads and login sessions are disabled.
+              </p>
+              <form
+                className="card"
+                style={{ ...card, display: "grid", gap: 12 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void action(async () => {
+                    await request("browser-jobs", "POST", {
+                      name: flowName,
+                      ...browserInput,
+                      steps,
+                    });
+                    setMessage(
+                      "Browser flow saved. Select Run flow to collect real data.",
+                    );
+                  });
+                }}
+              >
+                <label>
+                  Flow name
+                  <input
+                    className="input"
+                    value={flowName}
+                    onChange={(e) => setFlowName(e.target.value)}
+                    required
+                  />
+                </label>
+                <SourceFields value={browserInput} onChange={setBrowserInput} />
+                <h3>Optional navigation steps</h3>
+                {steps.map((step, index) => (
+                  <div
+                    key={index}
+                    style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
+                  >
+                    <label>
+                      Action
+                      <select
+                        className="input"
+                        value={step.action}
+                        onChange={(e) =>
+                          setSteps(
+                            steps.map((value, i) =>
+                              i === index
+                                ? { ...value, action: e.target.value }
+                                : value,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="wait">Wait for element</option>
+                        <option value="click">Click element</option>
+                        <option value="scroll">Scroll page</option>
+                      </select>
+                    </label>
+                    {step.action !== "scroll" && (
+                      <label>
+                        Element selector
+                        <input
+                          className="input"
+                          value={step.target}
+                          onChange={(e) =>
+                            setSteps(
+                              steps.map((value, i) =>
+                                i === index
+                                  ? { ...value, target: e.target.value }
+                                  : value,
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() =>
+                        setSteps(steps.filter((_, i) => i !== index))
+                      }
+                    >
+                      Remove step
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="btn btn-outline"
+                  type="button"
+                  disabled={steps.length >= 10}
+                  onClick={() =>
+                    setSteps([...steps, { action: "wait", target: ".quote" }])
+                  }
+                >
+                  Add navigation step
+                </button>
+                <button className="btn btn-white" disabled={busy}>
+                  Save browser flow
+                </button>
+              </form>
+              {data.browserJobs.map((flow) => (
+                <article
+                  key={flow.id}
+                  className="card"
+                  style={{ ...card, marginTop: 12 }}
+                >
+                  <h3>{flow.name}</h3>
+                  <p style={{ margin: "10px 0", overflowWrap: "anywhere" }}>
+                    {flow.url} · {flow.status}
+                  </p>
+                  {flow.error && <p role="alert">{flow.error}</p>}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      className="btn btn-white"
+                      disabled={busy || flow.status === "running"}
+                      onClick={() =>
+                        void action(async () => {
+                          const result = await request(
+                            "browser-jobs/" + flow.id + "/run",
+                            "POST",
+                            {},
+                          );
+                          setMessage(
+                            result.dataset.items.length +
+                              " real browser records saved.",
+                          );
+                        })
+                      }
+                    >
+                      Run flow
+                    </button>
+                    {flow.datasetId && (
+                      <button
+                        className="btn btn-outline"
+                        onClick={() => onOpenDataset(flow.datasetId!)}
+                      >
+                        Open in Storage
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-ghost"
+                      disabled={busy || flow.status === "running"}
+                      onClick={() =>
+                        void action(async () => {
+                          await request("browser-jobs/" + flow.id, "DELETE");
+                        })
+                      }
+                    >
+                      Delete flow
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </>
+          )}
+          {section === "recipes" && (
+            <form
+              className="card"
+              style={{ ...card, display: "grid", gap: 12 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void action(async () => {
+                  await request("custom-actors", "POST", {
+                    name: recipeName,
+                    actorId: source,
+                    input: recipeInput,
+                  });
+                  setMessage(
+                    "Runnable recipe saved. Open Local library to run, schedule or list it.",
+                  );
+                });
+              }}
+            >
+              <h2>Create a reusable Actor recipe</h2>
+              <p>
+                Save a supported public source and its settings. Recipes execute
+                real adapters; arbitrary uploaded code and containers are not
+                enabled.
+              </p>
+              <label>
+                Recipe name
+                <input
+                  className="input"
+                  value={recipeName}
+                  onChange={(e) => setRecipeName(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                Source
+                <select
+                  className="input"
+                  value={source}
+                  onChange={(e) => {
+                    setSource(e.target.value);
+                    setRecipeInput(
+                      structuredClone(
+                        sourceOptions.find(
+                          (value) => value.id === e.target.value,
+                        )!.defaultInput,
+                      ),
+                    );
+                  }}
+                >
+                  {sourceOptions.map((actor) => (
+                    <option key={actor.id} value={actor.id}>
+                      {actor.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <SourceFields value={recipeInput} onChange={setRecipeInput} />
+              <button className="btn btn-white" disabled={busy}>
+                Save recipe
+              </button>
+            </form>
+          )}
+          {section === "library" && (
+            <>
+              <h2>Workspace recipe library</h2>
+              <p style={{ margin: "12px 0" }}>
+                Listing makes a recipe visible in this local workspace. This
+                does not publish it to the internet or a commercial marketplace.
+              </p>
+              {!data.customActors.length && (
+                <p>No recipes saved yet. Create one in Actor recipes.</p>
+              )}
+              {data.customActors.map((recipe) => (
+                <article
+                  key={recipe.id}
+                  className="card"
+                  style={{ ...card, marginTop: 12 }}
+                >
+                  <h3>{recipe.name}</h3>
+                  <p style={{ margin: "10px 0" }}>
+                    {recipe.published ? "Listed locally" : "Unlisted"} ·{" "}
+                    {recipe.runsCount} successful runs ·{" "}
+                    {recipe.lastStatus || "Not run yet"}
+                  </p>
+                  {recipe.lastError && <p role="alert">{recipe.lastError}</p>}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      className="btn btn-white"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          const result = await request(
+                            "custom-actors/" + recipe.id + "/run",
+                            "POST",
+                            {},
+                          );
+                          setMessage(
+                            result.dataset.items.length +
+                              " real recipe records saved.",
+                          );
+                        })
+                      }
+                    >
+                      Run recipe
+                    </button>
+                    <button
+                      className="btn btn-outline"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          await schedule(
+                            "recipe:" + recipe.id,
+                            recipe.input,
+                            recipe.name + " hourly",
+                          );
+                        })
+                      }
+                    >
+                      Create paused schedule
+                    </button>
+                    <button
+                      className="btn btn-outline"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          await request("custom-actors/" + recipe.id, "PATCH", {
+                            published: !recipe.published,
+                          });
+                        })
+                      }
+                    >
+                      {recipe.published ? "Unlist recipe" : "List locally"}
+                    </button>
+                    {recipe.lastDatasetId && (
+                      <button
+                        className="btn btn-outline"
+                        onClick={() => onOpenDataset(recipe.lastDatasetId!)}
+                      >
+                        Open in Storage
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          await request("custom-actors/" + recipe.id, "DELETE");
+                        })
+                      }
+                    >
+                      Delete recipe
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </>
+          )}
+          {section === "ops" && (
+            <>
+              <h2>Local operations</h2>
+              <p style={{ margin: "12px 0" }}>
+                Active batches: {data.ops.worker.activeBatches} · Active HTTP
+                requests: {data.ops.worker.activeRequests} / 4
+              </p>
+              <div className="grid-3">
+                {Object.entries(data.ops.usage).map(([key, value]) => (
+                  <div key={key} className="card" style={card}>
+                    {(
+                      {
+                        runsCount: "Saved runs",
+                        datasetsCount: "Datasets",
+                        cloudJobsCount: "Batch jobs",
+                        browserJobsCount: "Browser flows",
+                        customActorsCount: "Actor recipes",
+                      } as Record<string, string>
+                    )[key] || key}
+                    <strong style={{ display: "block", fontSize: 26 }}>
+                      {value}
+                    </strong>
                   </div>
                 ))}
               </div>
-              <div className="card" style={{ padding: 16 }}>
-                <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>Central Operations Log</div>
-                <div className="mono" style={{ fontSize: 12, lineHeight: 1.7, maxHeight: 260, overflowY: 'auto', color: '#d4d4d8' }}>
-                  {data.ops.logs.length === 0 ? 'No events logged yet.' : data.ops.logs.map((l) => (
-                    <div key={l.id}>[{l.level.toUpperCase()}] [{l.area}] {l.message}</div>
-                  ))}
-                </div>
+              <button
+                className="btn btn-outline"
+                style={{ margin: "16px 0" }}
+                disabled={busy}
+                onClick={() => void action(backup)}
+              >
+                Download workspace export
+              </button>
+              <p>
+                This data export excludes account passwords, sessions and API
+                tokens. It is not a full credential backup; automatic restore is
+                not implemented.
+              </p>
+              <h3 style={{ marginTop: 20 }}>Recent job activity</h3>
+              {data.ops.logs.map((log) => (
+                <p
+                  key={log.id}
+                  style={{
+                    marginTop: 10,
+                    fontSize: 13,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {new Date(log.timestamp).toLocaleString()} · {log.level} ·{" "}
+                  {log.message}
+                </p>
+              ))}
+              <div className="card" style={{ ...card, marginTop: 20 }}>
+                <h3>Requires additional infrastructure</h3>
+                <p style={{ lineHeight: 1.8, marginTop: 10 }}>
+                  Always-on cloud hosting, supplied proxy networks, arbitrary
+                  container programs and enforced multi-user roles are not
+                  enabled. Free local collection does not activate or bill an
+                  external provider.
+                </p>
               </div>
-            </div>
+            </>
           )}
         </>
       )}
-    </div>
+    </section>
   );
-};
+}

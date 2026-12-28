@@ -36,7 +36,8 @@ export const AiCommandModal: React.FC<AiCommandModalProps> = ({ open, onClose, o
   const analyze = (text: string) => {
     const q = text.toLowerCase();
     let pick: Actor | null = null;
-    if (q.includes('tiktok')) pick = ACTORS[0];
+    if (q.includes('javascript') || q.includes('browser automation') || q.includes('browser extract')) pick = ACTORS.find((actor) => actor.id === 'browser-crawler')!;
+    else if (q.includes('tiktok')) pick = ACTORS[0];
     else if (q.includes('instagram')) pick = ACTORS[2];
     else if (q.includes('website') || /^https?:\/\//.test(q) || q.includes('crawl') || q.includes('markdown') || q.includes('rag') || q.includes('docs')) pick = ACTORS[3];
     else if (q.includes('amazon') || q.includes('price') || q.includes('product')) pick = ACTORS[4];

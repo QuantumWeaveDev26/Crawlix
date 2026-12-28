@@ -91,7 +91,7 @@ export const DocsLegalView: React.FC<{ mode: 'docs' | 'legal'; onNavigate: (r: R
             <div className="card" style={{ padding: 24, marginBottom: 24 }}><h2>Run your first crawl</h2><ol style={{ paddingLeft: 20, lineHeight: 2 }}><li>Open Sources and choose Website Content Crawler.</li><li>Enter a public website address and choose the page limit.</li><li>Select Run Now, then view the results in Storage.</li><li>Download a spreadsheet or save a task to monitor changes.</li></ol></div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button className="btn btn-white" onClick={() => onNavigate('console')}>Open Console 2.0</button>
-              <button className="btn btn-outline" onClick={() => onNavigate('store')}>Browse Store</button>
+              <button className="btn btn-outline" onClick={() => onNavigate('store')}>Browse Store</button><button className="btn btn-outline" onClick={() => onNavigate('console', 'enterprise')}>Open Automation Lab</button>
             </div>
           </>
         )}

@@ -338,7 +338,8 @@ export const ACTORS: Actor[] = [
       ],
       "maxRequestsPerCrawl": 3
     }
-  }
+  },
+  {id:'browser-crawler',name:'Browser Page Extractor',slug:'crawlix/browser-crawler',developer:'Crawlix Public Sources',devInitials:'CX',accent:'#6366f1',description:'Render public JavaScript pages in Chromium. Wait for elements and extract real structured records with field selectors.',category:'Developer tools',industry:'Technology',domain:'public websites',output:'JSON / CSV',actorType:['Public data','MCP server'],pricingModel:'Free public source',priceLabel:'Free public source',costPer1k:0,mcpReady:true,defaultInput:{url:'https://quotes.toscrape.com/js/',waitForSelector:'.quote',recordSelector:'.quote',fields:[{name:'quote',selector:'.text',attribute:''},{name:'author',selector:'.author',attribute:''}],scrollPages:0,maxRecords:20}}
 ];
 
 export const STORE_CATEGORIES = [

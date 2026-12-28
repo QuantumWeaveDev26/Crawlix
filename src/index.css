@@ -365,3 +365,18 @@ h1, h2, h3, .section-title {
   .section { padding: 60px 0; }
   .container, .container-wide { padding: 0 16px; }
 }
+
+/* Navigation remains usable on narrow screens, including the execution forms. */
+.console-shell > main { min-width: 0; }
+@media (max-width: 1200px) {
+  .desktop-nav { display: none !important; }
+  .mobile-menu-btn { display: inline-flex !important; }
+}
+@media (max-width: 800px) {
+  .console-shell { flex-direction: column; }
+  .console-sidebar { width: 100% !important; padding: 8px !important; border-right: none !important; border-bottom: 1px solid var(--border); }
+  .console-sidebar > div:nth-child(2) { flex-direction: row !important; overflow-x: auto; }
+  .console-sidebar button { flex-shrink: 0; white-space: nowrap; }
+  .console-sidebar > .card { display: none; }
+  .console-shell > main { padding: 20px 16px !important; }
+}

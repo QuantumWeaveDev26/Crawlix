@@ -1,7 +1,9 @@
-FROM node:24-alpine
+FROM node:24-bookworm-slim
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN npx playwright install --with-deps chromium
 COPY . .
 RUN npm run build
 ENV NODE_ENV=production
